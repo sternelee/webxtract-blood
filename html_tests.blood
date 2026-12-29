@@ -1,0 +1,36 @@
+namespace webxtract
+
+test "parser builds nested nodes and decodes entities" {
+    let d = parse_html("<article><h1>Tom &amp; Jerry &#x20AC;</h1><p class='x'>a&nbsp;b</p></article>")
+    let article = d.nodes[1].tag
+    assert article == "article"
+    let text = text_content(d, 1u64)
+    assert text == "Tom & Jerry €a b"
+}
+
+test "raw script and style bodies are text, not elements" {
+    let d = parse_html("<div><script>if (a < b) { x() }</script><style>a > b { color: red }</style><p>Hi</p></div>")
+    let text = text_content(d, 1u64)
+    assert text == "Hi"
+}
+
+test "void elements do not swallow siblings" {
+    let d = parse_html("<div><img src='a.jpg'><br><p>one</p><hr><p>two</p></div>")
+    let ps = find_all(d, 1u64, "p")
+    assert ps.len() == 2
+    assert text_content(d, ps[0]) == "one"
+    assert text_content(d, ps[1]) == "two"
+}
+
+test "malformed markup stays tolerant" {
+    let d = parse_html("<div><p>a<p>b</div></oops><span>c")
+    let text = text_content(d, 0u64)
+    assert text == "abc"
+}
+
+test "implicit closes li and table cells" {
+    let d = parse_html("<ul><li>one<li>two</ul><table><tr><td>a<td>b<tr><td>c</table>")
+    assert find_all(d, 1u64, "li").len() == 2
+    assert find_all(d, 0u64, "tr").len() == 2
+    assert find_all(d, 0u64, "td").len() == 3
+}

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><title>Batch writer reference | Docs</title><meta name="description" content="Configuration and usage for the batch writer API."></head>
+<body>
+<nav><a href="/docs">Docs</a><a href="/api">API</a></nav>
+<main>
+<article>
+<h1>Batch writer reference</h1>
+<p>The batch writer groups small writes into a single database call. Use it when your workload is many independent inserts and you can tolerate a short delay before records become visible.</p>
+<pre><code class="language-js">const writer = createBatchWriter({ maxRows: 200, flushMs: 25 })
+await writer.write({ id: 1, name: "Ada" })
+await writer.flush()</code></pre>
+<h2>Options</h2>
+<table><tr><th>Name</th><th>Type</th><th>Default</th></tr><tr><td>maxRows</td><td>number</td><td>100</td></tr><tr><td>flushMs</td><td>number</td><td>50</td></tr></table>
+<h2>Errors</h2>
+<p>If the writer cannot reach the database it retries the current batch with exponential backoff. A batch that still fails is returned to the caller so it can be inspected or written to a retry queue.</p>
+<ul><li><code>BatchClosed</code> means the writer was flushed and closed.</li><li><code>BatchTooLarge</code> means one item exceeds the maximum row size.</li></ul>
+</article>
+</main>
+</body></html>

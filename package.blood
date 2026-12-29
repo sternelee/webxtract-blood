@@ -1,0 +1,8 @@
+/// `webxtract`: pure-Blood HTML article extractor (text, Markdown, cleaned HTML, metadata).
+Package {
+    name: "webxtract"
+    version: "0.1.0"
+    entry: "webxtract.main"
+    caps: [.Fs, .Stdio, .Env, .Clock]
+    test_caps: [.Fs, .Stdio, .Env, .Clock]
+}

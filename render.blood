@@ -1,0 +1,1877 @@
+namespace webxtract
+
+pub struct ImageItem {
+    pub src: str,
+    pub alt: str,
+}
+
+pub struct EmbedItem {
+    pub src: str,
+}
+
+pub struct CodeBlock {
+    pub language: str,
+    pub code: str,
+}
+
+pub struct EquationItem {
+    pub latex: str,
+    pub display: bool,
+}
+
+pub struct FootnoteItem {
+    pub number: u64,
+    pub text: str,
+    pub markdown: str,
+}
+
+pub struct Block {
+    pub kind: str,
+    pub text: str,
+    pub markdown: str,
+    pub html: str,
+}
+
+pub struct RenderState {
+    pub base: Option<str>,
+    pub title: str,
+    pub text_only: bool,
+    pub images: Vec<ImageItem>,
+    pub embeds: Vec<EmbedItem>,
+    pub code_blocks: Vec<CodeBlock>,
+    pub equations: Vec<EquationItem>,
+    pub footnotes: Vec<FootnoteItem>,
+    pub blocks: Vec<Block>,
+}
+
+pub struct BodyResult {
+    pub root: u64,
+    pub is_article: bool,
+    pub confidence: f64,
+    pub blocks: Vec<Block>,
+    pub block_count: u64,
+    pub text: str,
+    pub markdown: str,
+    pub html: str,
+    pub word_count: u64,
+    pub images: Vec<ImageItem>,
+    pub embeds: Vec<EmbedItem>,
+    pub code_blocks: Vec<CodeBlock>,
+    pub equations: Vec<EquationItem>,
+    pub footnotes: Vec<FootnoteItem>,
+}
+
+fn RenderState.new(base: Option<str>, title: str, text_only: bool) -> RenderState {
+    RenderState {
+        base: base.clone(),
+        title: title.clone(),
+        text_only,
+        images: Vec.new<ImageItem>(),
+        embeds: Vec.new<EmbedItem>(),
+        code_blocks: Vec.new<CodeBlock>(),
+        equations: Vec.new<EquationItem>(),
+        footnotes: Vec.new<FootnoteItem>(),
+        blocks: Vec.new<Block>(),
+    }
+}
+
+pub fn hint_tokens(cls: str, id: str) -> Vec<str> {
+    let raw: str = "$cls $id"
+    let out: Vec<str> = Vec.new<str>()
+    let n: u64 = raw.len()
+    let i: u64 = 0
+    while i < n {
+        while i < n {
+            let b: u8 = raw.byte(i)
+            if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') { break }
+            i += 1
+        }
+        let start: u64 = i
+        while i < n {
+            let b: u8 = raw.byte(i)
+            if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')) { break }
+            i += 1
+        }
+        if i > start {
+            let v: view str = raw[start..i]
+            let tok: str = v.to_owned()
+            out.push(std.text.ascii_lower_str(tok))
+        }
+    }
+    out
+}
+
+fn any_token(tokens: Vec<str>, words: [str; 14], count: u64) -> bool {
+    for t in tokens {
+        let k: u64 = 0
+        while k < count {
+            if t == words[k] { return true }
+            k += 1
+        }
+    }
+    false
+}
+
+fn is_positive_hint(tokens: Vec<str>) -> bool {
+    let words: [str; 14] = ["article", "content", "post", "entry", "main", "prose", "story", "body", "markdown", "blog", "text", "document", "detail", "rich_media_content"]
+    any_token(tokens, words, 14u64)
+}
+
+fn is_negative_hint(tokens: Vec<str>) -> bool {
+    let words: [str; 14] = ["comment", "comments", "disqus", "related", "share", "sharing", "social", "sidebar", "footer", "nav", "navigation", "menu", "ad", "advert"]
+    any_token(tokens, words, 14u64)
+}
+
+fn is_strong_negative_hint(tokens: Vec<str>) -> bool {
+    let words: [str; 14] = ["comment", "comments", "disqus", "related", "share", "sharing", "social", "promo", "banner", "newsletter", "subscribe", "cookie", "breadcrumb", "pagination"]
+    any_token(tokens, words, 14u64)
+}
+
+fn skipped_tag(tag: str) -> bool {
+    match tag {
+        "nav" | "footer" | "aside" | "form" | "button" | "select" | "textarea" | "dialog"
+        | "menu" | "noscript" | "template" | "svg" | "canvas" | "iframe" | "object" | "embed"
+        | "script" | "style" | "head" | "link" | "meta" | "title" | "option" => true,
+        _ => false,
+    }
+}
+
+@derive(Copy)
+pub struct HintInfo {
+    pub positive: bool,
+    pub negative: bool,
+    pub strong_negative: bool,
+    pub bonus: f64,
+}
+
+fn str_eq_ci(a: view str, b: str) -> bool {
+    let n: u64 = a.len()
+    if n != b.len() { return false }
+    let i: u64 = 0u64
+    while i < n {
+        let x: u8 = a.byte(i)
+        let lx: u8 = if x >= 'A' && x <= 'Z' { x + 32u8 } else { x }
+        if lx != b.byte(i) { return false }
+        i += 1u64
+    }
+    true
+}
+
+priv fn classify_hint_token(tok: view str, mut h: HintInfo) {
+    if str_eq_ci(tok, "article") || str_eq_ci(tok, "content") || str_eq_ci(tok, "prose")
+        || str_eq_ci(tok, "entry") || str_eq_ci(tok, "markdown") || str_eq_ci(tok, "rich_media_content") {
+        h.positive = true
+        h.bonus += 75.0
+        return
+    }
+    if str_eq_ci(tok, "post") || str_eq_ci(tok, "main") || str_eq_ci(tok, "story")
+        || str_eq_ci(tok, "body") || str_eq_ci(tok, "blog") || str_eq_ci(tok, "text")
+        || str_eq_ci(tok, "document") || str_eq_ci(tok, "detail") {
+        h.positive = true
+        h.bonus += 30.0
+        return
+    }
+    if str_eq_ci(tok, "comment") || str_eq_ci(tok, "comments") || str_eq_ci(tok, "disqus")
+        || str_eq_ci(tok, "related") || str_eq_ci(tok, "share") || str_eq_ci(tok, "sharing")
+        || str_eq_ci(tok, "social") || str_eq_ci(tok, "promo") || str_eq_ci(tok, "banner")
+        || str_eq_ci(tok, "newsletter") || str_eq_ci(tok, "subscribe") || str_eq_ci(tok, "cookie")
+        || str_eq_ci(tok, "breadcrumb") || str_eq_ci(tok, "pagination") {
+        h.negative = true
+        h.strong_negative = true
+        return
+    }
+    if str_eq_ci(tok, "sidebar") || str_eq_ci(tok, "footer") || str_eq_ci(tok, "nav")
+        || str_eq_ci(tok, "navigation") || str_eq_ci(tok, "menu") || str_eq_ci(tok, "ad")
+        || str_eq_ci(tok, "advert") {
+        h.negative = true
+    }
+}
+
+priv fn scan_hint_part(mut h: HintInfo, s: view str) {
+    let n: u64 = s.len()
+    let i: u64 = 0u64
+    while i < n {
+        while i < n {
+            let b: u8 = s.byte(i)
+            if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' { break }
+            i += 1u64
+        }
+        let start: u64 = i
+        while i < n {
+            let b: u8 = s.byte(i)
+            if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_') { break }
+            i += 1u64
+        }
+        if i > start {
+            let tok: view str = s[start..i]
+            classify_hint_token(tok, mut h)
+        }
+    }
+}
+
+pub fn hint_info(a: view str, b: view str) -> HintInfo {
+    let h: HintInfo = HintInfo { positive: false, negative: false, strong_negative: false, bonus: 0.0 }
+    scan_hint_part(mut h, a)
+    scan_hint_part(mut h, b)
+    h
+}
+
+fn is_word_char(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+fn has_token_word_ci(s: str, tok: str) -> bool {
+    let n: u64 = s.len()
+    let m: u64 = tok.len()
+    if m == 0u64 || m > n { return false }
+    let i: u64 = 0u64
+    while i + m <= n {
+        if std.text.eq_ignore_ascii_case(s[i..i + m], tok) {
+            let pre_ok: bool = i == 0u64 || !is_word_char(s.byte(i - 1u64))
+            let post_ok: bool = i + m == n || !is_word_char(s.byte(i + m))
+            if pre_ok && post_ok { return true }
+        }
+        i += 1u64
+    }
+    false
+}
+
+fn any_word_ci(a: str, b: str, words: [str; 14], count: u64) -> bool {
+    let k: u64 = 0u64
+    while k < count {
+        let w: str = words[k]
+        if has_token_word_ci(a, w) || has_token_word_ci(b, w) { return true }
+        k += 1u64
+    }
+    false
+}
+
+fn is_positive_str(a: str, b: str) -> bool {
+    let words: [str; 14] = ["article", "content", "post", "entry", "main", "prose", "story", "body", "markdown", "blog", "text", "document", "detail", "rich_media_content"]
+    any_word_ci(a, b, words, 14u64)
+}
+
+fn is_negative_str(a: str, b: str) -> bool {
+    let words: [str; 14] = ["comment", "comments", "disqus", "related", "share", "sharing", "social", "sidebar", "footer", "nav", "navigation", "menu", "ad", "advert"]
+    any_word_ci(a, b, words, 14u64)
+}
+
+fn is_strong_negative_str(a: str, b: str) -> bool {
+    let words: [str; 14] = ["comment", "comments", "disqus", "related", "share", "sharing", "social", "promo", "banner", "newsletter", "subscribe", "cookie", "breadcrumb", "pagination"]
+    any_word_ci(a, b, words, 14u64)
+}
+
+fn positive_bonus_str(a: str, b: str) -> f64 {
+    let words: [str; 14] = ["article", "content", "post", "entry", "main", "prose", "story", "body", "markdown", "blog", "text", "document", "detail", "rich_media_content"]
+    let bonus: f64 = 0.0
+    let k: u64 = 0u64
+    while k < 14u64 {
+        let w: str = words[k]
+        if has_token_word_ci(a, w) || has_token_word_ci(b, w) {
+            if w == "article" || w == "content" || w == "prose" || w == "entry" || w == "markdown" || w == "rich_media_content" {
+                bonus += 75.0
+            } else {
+                bonus += 30.0
+            }
+        }
+        k += 1u64
+    }
+    bonus
+}
+
+fn node_skipped(d: Dom, node: u64) -> bool {
+    let tag: str = d.nodes[node].tag
+    if skipped_tag(tag) { return true }
+    if is_nonvisible(tag) { return true }
+    let cls: str = Dom.class_text(d, node)
+    let id: str = Dom.id_text(d, node)
+    if cls.len() == 0u64 && id.len() == 0u64 { return false }
+    let hi: HintInfo = hint_info(cls, id)
+    if hi.strong_negative { return true }
+    if hi.negative && !hi.positive {
+        // Never skip the main document containers just because a wrapper class
+        // mentions a sidebar/ad; candidates inside can still stand on their own.
+        if tag != "body" && tag != "html" && tag != "article" && tag != "main" { return true }
+    }
+    false
+}
+
+/// Body analysis arrays computed in post-order (node ids are parent-before-child).
+pub struct Analysis {
+    pub text_len: Vec<u64>,
+    pub link_len: Vec<u64>,
+    pub words: Vec<u64>,
+    pub paras: Vec<u64>,
+    pub headings: Vec<u64>,
+}
+
+fn analyse_dom(d: Dom) -> Analysis {
+    let count: u64 = d.nodes.len()
+    let text_len: Vec<u64> = Vec.filled<u64>(count, 0u64)
+    let link_len: Vec<u64> = Vec.filled<u64>(count, 0u64)
+    let words: Vec<u64> = Vec.filled<u64>(count, 0u64)
+    let paras: Vec<u64> = Vec.filled<u64>(count, 0u64)
+    let headings: Vec<u64> = Vec.filled<u64>(count, 0u64)
+    let i: i64 = count.to_i64() - 1
+    while i > 0 {
+        let node: u64 = i.to_u64()
+        let tag: str = d.nodes[node].tag
+        if tag == "" {
+            text_len[node] = d.nodes[node].text.len()
+        } else if !node_skipped(d, node) {
+            let kids: u64 = d.nodes[node].children.len()
+            let ts: u64 = 0
+            let ls: u64 = 0
+            if tag == "pre" || tag == "code" {
+                let raw: str = text_content_raw_pub(d, node)
+                text_len[node] = raw.len()
+                i -= 1
+                continue
+            }
+            let p_sum: u64 = 0
+            let h_sum: u64 = 0
+            let k: u64 = 0
+            while k < kids {
+                let c: u64 = d.nodes[node].children[k]
+                ts += text_len[c]
+                ls += link_len[c]
+                p_sum += paras[c]
+                h_sum += headings[c]
+                k += 1
+            }
+            if tag == "a" { ls = ts }
+            if tag == "p" || tag == "blockquote" || tag == "figcaption" || tag == "dd" || tag == "dt" || tag == "caption" {
+                if ts >= 15u64 { p_sum += 1u64 }
+            } else if tag == "li" {
+                if ts >= 20u64 { p_sum += 1u64 }
+            } else if tag == "br" {
+                p_sum += 1u64
+            }
+            if is_heading(tag) { h_sum += 1u64 }
+            text_len[node] = ts
+            link_len[node] = ls
+            words[node] = ts / 5u64
+            paras[node] = p_sum
+            headings[node] = h_sum
+        }
+        i -= 1
+    }
+    Analysis { text_len, link_len, words, paras, headings }
+}
+
+pub fn text_content_raw_pub(d: Dom, node: u64) -> str {
+    let out: str = ""
+    collect_raw_pub(d, node, mut out)
+    out
+}
+
+priv fn collect_raw_pub(d: Dom, node: u64, mut out: str) {
+    if d.nodes[node].tag == "" {
+        std.text.push(mut out, d.nodes[node].text)
+        return
+    }
+    let count: u64 = d.nodes[node].children.len()
+    let k: u64 = 0
+    while k < count {
+        collect_raw_pub(d, d.nodes[node].children[k], mut out)
+        k += 1
+    }
+}
+
+fn count_punct(s: str) -> u64 {
+    let n: u64 = s.len()
+    let out: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        let b: u8 = s.byte(i)
+        if b == '.' || b == ',' || b == ';' || b == ':' || b == '!' || b == '?' { out += 1 }
+        i += 1
+    }
+    out
+}
+
+fn candidate_tag_score(tag: str) -> f64 {
+    if tag == "article" { 180.0 }
+    else if tag == "main" { 120.0 }
+    else if tag == "section" { 35.0 }
+    else if tag == "div" { 22.0 }
+    else if tag == "td" { 18.0 }
+    else if tag == "body" { 0.0 }
+    else { -1.0 }
+}
+
+fn is_candidate_tag(tag: str) -> bool {
+    tag == "article" || tag == "main" || tag == "section" || tag == "div" || tag == "td" || tag == "body"
+}
+
+fn positive_bonus(tokens: Vec<str>) -> f64 {
+    let words: [str; 14] = ["article", "content", "post", "entry", "main", "prose", "story", "body", "markdown", "blog", "text", "document", "detail", "rich_media_content"]
+    let bonus: f64 = 0.0
+    for t in tokens {
+        let k: u64 = 0
+        while k < 14u64 {
+            if t == words[k] {
+                if t == "article" || t == "content" || t == "prose" || t == "entry" || t == "markdown" || t == "rich_media_content" {
+                    bonus += 75.0
+                } else {
+                    bonus += 30.0
+                }
+                break
+            }
+            k += 1
+        }
+    }
+    bonus
+}
+
+@derive(Copy)
+pub struct RootChoice {
+    pub node: u64,
+    pub score: f64,
+    pub is_article: bool,
+    pub confidence: f64,
+    pub is_product: bool,
+}
+
+pub fn choose_body(d: Dom, meta: MetaInfo, rich: bool) -> RootChoice {
+    let a: Analysis = analyse_dom(d)
+    let count: u64 = d.nodes.len()
+    let best: u64 = 0u64
+    let best_score: f64 = -100000.0
+    let i: u64 = 1u64
+    while i < count {
+        let tag: str = d.nodes[i].tag
+        if is_candidate_tag(tag) && !node_skipped(d, i) {
+            let tl: u64 = a.text_len[i]
+            if tl >= 15u64 {
+                let words: u64 = a.words[i]
+                let paras: u64 = a.paras[i]
+                let links: u64 = a.link_len[i]
+                let cls: str = Dom.class_text(d, i)
+                let id: str = Dom.id_text(d, i)
+                let hint_bonus: f64 = if cls.len() > 0u64 || id.len() > 0u64 { hint_info(cls, id).bonus } else { 0.0 }
+                let score: f64 = candidate_tag_score(tag)
+                score += (tl.to_f64()) * 0.05
+                score += (words.to_f64()) * 0.25
+                score += (paras.to_f64()) * 12.0
+                score += (a.headings[i].to_f64()) * 1.5
+                score += hint_bonus
+                let density: f64 = if tl > 0u64 { links.to_f64() / tl.to_f64() } else { 0.0 }
+                if density > 0.5 { score -= 220.0 }
+                else if density > 0.35 { score -= 80.0 }
+                else if density > 0.25 { score -= 30.0 }
+                if paras == 0u64 && words < 15u64 && tag != "td" { score -= 20.0 }
+                if tag == "body" && paras < 2u64 { score -= 25.0 }
+                if score > best_score {
+                    best_score = score
+                    best = i
+                }
+            }
+        }
+        i += 1
+    }
+    let is_product: bool = page_is_product(d, meta)
+    let word_count_total: u64 = 0u64
+    let para_total: u64 = 0u64
+    if best > 0u64 {
+        para_total = a.paras[best]
+        word_count_total = word_count(text_content(d, best))
+    }
+    let is_article: bool = false
+    if best > 0u64 && !is_product {
+        if word_count_total >= 25u64 && (para_total >= 1u64 || word_count_total >= 60u64) {
+            is_article = true
+        }
+        if word_count_total >= 45u64 && para_total >= 2u64 {
+            is_article = true
+        }
+        // A text-only path only accepts a real article; rich extraction keeps
+        // best-effort content for short pages too.
+        if !rich && word_count_total < 20u64 { is_article = false }
+        if para_total == 0u64 && word_count_total < 40u64 { is_article = false }
+    }
+    let conf: f64 = 0.5
+    if is_article {
+        conf = 0.5 + (word_count_total.to_f64()) / 300.0 + (para_total.to_f64()) * 0.03
+        if conf > 0.99 { conf = 0.99 }
+    } else if best > 0u64 {
+        conf = 0.5 + (word_count_total.to_f64()) / 240.0
+        if word_count_total < 15u64 { conf = 0.3 }
+    }
+    RootChoice { node: best, score: best_score, is_article, confidence: conf, is_product }
+}
+
+fn page_is_product(d: Dom, meta: MetaInfo) -> bool {
+    if meta.og_type.starts_with("product") { return true }
+    // JSON-LD product markers.
+    for s in meta.schema_scripts {
+        let lo: str = std.text.ascii_lower_str(s)
+        if lo.contains("\"product\"") || lo.contains("\"productgroup\"") || lo.contains("\"offer\"") {
+            if !lo.contains("article") { return true }
+        }
+    }
+    let count: u64 = d.nodes.len()
+    let i: u64 = 1u64
+    let cart_hits: u64 = 0u64
+    while i < count && i < 4000u64 {
+        let tag: str = d.nodes[i].tag
+        if tag == "button" || tag == "input" || tag == "select" {
+            let tokens: Vec<str> = hint_tokens(Dom.class_text(d, i), Dom.id_text(d, i))
+            let words: [str; 14] = ["cart", "add", "buy", "checkout", "purchase", "price", "product", "quantity", "sku", "basket", "bag", "pay", "order", "stock"]
+            if any_token(tokens, words, 14u64) { cart_hits += 1u64 }
+        }
+        i += 1u64
+    }
+    cart_hits >= 3u64
+}
+
+pub fn render_body(d: Dom, root: u64, meta: MetaInfo, base: Option<str>, text_only: bool) -> BodyResult {
+    let state: RenderState = RenderState.new(base, match meta.title { .Some(t) => t.clone(), .None => "" }, text_only)
+    let st: RenderState = state
+    if root > 0u64 {
+        collect_flow(d, root, mut st)
+    }
+    // Flush any footnotes that were discovered.
+    let text_parts: Vec<str> = Vec.new<str>()
+    let md_parts: Vec<str> = Vec.new<str>()
+    let html_parts: Vec<str> = Vec.new<str>()
+    let blocks: Vec<Block> = st.blocks
+    for b in blocks {
+        if b.text.len() > 0 { text_parts.push(b.text.clone()) }
+        if b.markdown.len() > 0 { md_parts.push(b.markdown.clone()) }
+        if b.html.len() > 0 { html_parts.push(b.html.clone()) }
+    }
+    let text: str = std.text.join(text_parts, "\n\n")
+    let markdown: str = std.text.join(md_parts, "\n\n")
+    let html: str = std.text.join(html_parts, "\n")
+    let wc: u64 = word_count(text)
+    let block_count_val: u64 = blocks.len()
+    BodyResult {
+        root,
+        is_article: false,
+        confidence: 0.0,
+        blocks,
+        block_count: block_count_val,
+        text,
+        markdown,
+        html,
+        word_count: wc,
+        images: st.images,
+        embeds: st.embeds,
+        code_blocks: st.code_blocks,
+        equations: st.equations,
+        footnotes: st.footnotes,
+    }
+}
+
+/// Collect flow blocks below a container, merging runs of inline nodes into paragraphs.
+fn collect_flow(d: Dom, node: u64, mut st: RenderState) {
+    let inline_md: str = ""
+    let inline_html: str = ""
+    let inline_text: str = ""
+    let count: u64 = d.nodes[node].children.len()
+    // Footnotes section handling.
+    let is_footnote_section: bool = fn_section(d, node)
+    let k: u64 = 0
+    while k < count {
+        let child: u64 = d.nodes[node].children[k]
+        let tag: str = d.nodes[child].tag
+        if tag == "" {
+            append_raw_text(d.nodes[child].text, mut inline_md, mut inline_html, mut inline_text)
+            if d.nodes[child].trail_space && !out_has_space(inline_text) {
+                std.text.push_byte(mut inline_md, ' ')
+                std.text.push_byte(mut inline_html, ' ')
+                std.text.push_byte(mut inline_text, ' ')
+            }
+            k += 1
+            continue
+        }
+        if node_skipped(d, child) && tag != "iframe" && tag != "video" && tag != "audio" && tag != "math" {
+            k += 1
+            continue
+        }
+        if is_block_tag_for_flow(tag) {
+            flush_inline(mut st, mut inline_md, mut inline_html, mut inline_text)
+            handle_block(d, child, mut st)
+        } else {
+            render_inline(d, child, mut st, mut inline_md, mut inline_html, mut inline_text)
+            if d.nodes[child].trail_space && !out_has_space(inline_text) {
+                std.text.push_byte(mut inline_md, ' ')
+                std.text.push_byte(mut inline_html, ' ')
+                std.text.push_byte(mut inline_text, ' ')
+            }
+        }
+        if is_footnote_section {
+            let _ = child
+        }
+        k += 1
+    }
+    flush_inline(mut st, mut inline_md, mut inline_html, mut inline_text)
+}
+
+fn is_block_tag_for_flow(tag: str) -> bool {
+    match tag {
+        "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "pre" | "blockquote" | "ul" | "ol"
+        | "table" | "figure" | "figcaption" | "hr" | "div" | "section" | "article" | "main"
+        | "header" | "dl" | "dt" | "dd" | "details" | "summary" | "address" => true,
+        _ => false,
+    }
+}
+
+fn fn_section(d: Dom, node: u64) -> bool {
+    let tag: str = d.nodes[node].tag
+    if tag != "section" && tag != "div" && tag != "aside" { return false }
+    let hint: str = std.text.ascii_lower_str("${Dom.class_text(d, node)} ${Dom.id_text(d, node)}")
+    hint.contains("footnote") || hint.contains("endnote") || hint.contains("references")
+}
+
+fn flush_inline(mut st: RenderState, mut md: str, mut html: str, mut text: str) {
+    let t: str = collapse_ws(text)
+    if t.len() == 0 { return }
+    let m: str = normalize_inline_spaces(md, false)
+    let h: str = trim_html(html)
+    let block: Block = Block { kind: "paragraph", text: t, markdown: m, html: if h.len() > 0 { "<p>$h</p>" } else { "" } }
+    st.blocks.push(block)
+    md = ""
+    html = ""
+    text = ""
+}
+
+fn normalize_inline_spaces(s: str, keep_newlines: bool) -> str {
+    if keep_newlines { return s.trim() }
+    collapse_ws(s)
+}
+
+fn trim_html(s: str) -> str {
+    // Collapse duplicate spaces but preserve tags and newlines.
+    let t: str = s.trim()
+    let out: str = ""
+    let n: u64 = t.len()
+    let i: u64 = 0
+    let pending_space: bool = false
+    while i < n {
+        let b: u8 = t.byte(i)
+        if b == ' ' {
+            if pending_space { i += 1; continue }
+            pending_space = true
+            std.text.push_byte(mut out, ' ')
+            i += 1
+            continue
+        }
+        pending_space = false
+        if b < 128u8 {
+            std.text.push_byte(mut out, b)
+            i += 1
+        } else {
+            let step: u64 = utf8_step(t, i)
+            let v: view str = t[i..i + step]
+            std.text.push(mut out, v)
+            i += step
+        }
+    }
+    out
+}
+
+fn handle_block(d: Dom, node: u64, mut st: RenderState) {
+    let tag: str = d.nodes[node].tag
+    if (tag == "section" || tag == "div") && fn_section(d, node) {
+        let items: Vec<u64> = find_all(d, node, "li")
+        if items.len() > 0u64 {
+            handle_footnote_section(d, node, mut st)
+            return
+        }
+    }
+    if tag == "div" || tag == "section" || tag == "article" || tag == "main" || tag == "header" || tag == "address" || tag == "details" {
+        collect_flow(d, node, mut st)
+        return
+    }
+    if tag == "p" {
+        let md: str = ""
+        let html: str = ""
+        let text: str = ""
+        collect_inline_children(d, node, mut st, mut md, mut html, mut text)
+        let t: str = collapse_ws(text)
+        let m: str = collapse_ws(md)
+        let h: str = trim_html(html)
+        if t.len() > 0 {
+            // Footnotes: markdown like [^n]: ...
+            let block: Block = Block { kind: "paragraph", text: t, markdown: m, html: if h.len() > 0 { "<p>$h</p>" } else { "" } }
+            st.blocks.push(block)
+        }
+        return
+    }
+    if is_heading(tag) {
+        let md: str = ""
+        let html: str = ""
+        let text: str = ""
+        collect_inline_children(d, node, mut st, mut md, mut html, mut text)
+        let t: str = collapse_ws(text)
+        if t.len() == 0 { return }
+        if t == st.title && tag == "h1" { return }
+        let lvl: u64 = if tag == "h1" { 1u64 } else if tag == "h2" { 2u64 } else if tag == "h3" { 3u64 } else if tag == "h4" { 4u64 } else if tag == "h5" { 5u64 } else { 6u64 }
+        let prefix: str = ""
+        let n: u64 = 0
+        while n < lvl { std.text.push_byte(mut prefix, '#'); n += 1 }
+        let m: str = "$prefix ${collapse_ws(md)}"
+        let h: str = if html.len() > 0 { "<$tag>${trim_html(html)}</$tag>" } else { "" }
+        st.blocks.push(Block { kind: "heading", text: t, markdown: m, html: h })
+        return
+    }
+    if tag == "pre" {
+        let code: str = trim_trailing_newlines(text_content_raw_pub(d, node))
+        if code.len() == 0 { return }
+        let lang: str = detect_code_language(d, node)
+        st.code_blocks.push(CodeBlock { language: lang.clone(), code: code.clone() })
+        let md: str = "```"
+        if lang.len() > 0 { std.text.push(mut md, lang) }
+        std.text.push_byte(mut md, '\n')
+        std.text.push(mut md, code)
+        std.text.push(mut md, "\n```")
+        let html: str = "<pre><code${if lang.len() > 0 { " class=\"language-$lang\"" } else { "" }}>${html_escape_text(code)}\n</code></pre>"
+        st.blocks.push(Block { kind: "code", text: code, markdown: md, html })
+        return
+    }
+    if tag == "blockquote" {
+        let sub: RenderState = RenderState.new(st.base.clone(), st.title.clone(), false)
+        collect_flow(d, node, mut sub)
+        merge_collected(mut st, sub)
+        let md_lines: str = ""
+        let html_parts: Vec<str> = Vec.new<str>()
+        let texts: Vec<str> = Vec.new<str>()
+        let bs: Vec<Block> = sub.blocks
+        for b in bs {
+            if b.text.len() > 0 { texts.push(b.text.clone()) }
+            let lines: Vec<str> = b.markdown.split("\n")
+            let li: bool = false
+            for line in lines {
+                if line.trim().len() == 0 { continue }
+                if li { std.text.push_byte(mut md_lines, '\n') }
+                std.text.push(mut md_lines, "> ")
+                std.text.push(mut md_lines, line)
+                li = true
+            }
+            if b.html.len() > 0 { html_parts.push(b.html.clone()) }
+        }
+        let txt: str = std.text.join(texts, "\n\n")
+        if txt.len() > 0 {
+            let html: str = "<blockquote>${std.text.join(html_parts, "")}</blockquote>"
+            st.blocks.push(Block { kind: "quote", text: txt, markdown: md_lines, html })
+        }
+        return
+    }
+    if tag == "ul" || tag == "ol" {
+        handle_list(d, node, tag == "ol", mut st)
+        return
+    }
+    if tag == "table" {
+        if is_data_table(d, node) {
+            handle_table(d, node, mut st)
+        } else {
+            // Layout table: recurse into cells.
+            let cells: Vec<u64> = find_all(d, node, "td")
+            let ths: Vec<u64> = find_all(d, node, "th")
+            for c in cells { collect_flow(d, c, mut st) }
+            for c in ths { collect_flow(d, c, mut st) }
+        }
+        return
+    }
+    if tag == "figure" {
+        let md: str = ""
+        let html: str = ""
+        let text: str = ""
+        let caps: Vec<u64> = find_all(d, node, "figcaption")
+        let cap_text: str = ""
+        for c in caps {
+            let t: str = collapse_ws(text_content(d, c))
+            if t.len() > 0 {
+                if cap_text.len() > 0 { std.text.push(mut cap_text, " ") }
+                std.text.push(mut cap_text, t)
+            }
+        }
+        collect_inline_children_skip(d, node, "figcaption", mut st, mut md, mut html, mut text)
+        let t: str = collapse_ws(text)
+        if t.len() > 0 || cap_text.len() > 0 || md.len() > 0 {
+            let full_md: str = collapse_ws(md)
+            if cap_text.len() > 0 {
+                if full_md.len() > 0 { std.text.push(mut full_md, "\n\n") }
+                std.text.push(mut full_md, "*${cap_text}*")
+            }
+            let full_text: str = t
+            if cap_text.len() > 0 && !full_text.contains(cap_text) {
+                if full_text.len() > 0 { std.text.push(mut full_text, "\n\n") }
+                std.text.push(mut full_text, cap_text)
+            }
+            let full_html: str = if html.len() > 0 || cap_text.len() > 0 {
+                let img_h: str = trim_html(html)
+                let cap_h: str = if cap_text.len() > 0u64 { "<figcaption>${html_escape_text(cap_text)}</figcaption>" } else { "" }
+                "<figure>${img_h}${cap_h}</figure>"
+            } else { "" }
+            st.blocks.push(Block { kind: "figure", text: full_text, markdown: full_md, html: full_html })
+        }
+        return
+    }
+    if tag == "figcaption" {
+        let t: str = collapse_ws(text_content(d, node))
+        if t.len() > 0 {
+            st.blocks.push(Block { kind: "paragraph", text: t, markdown: "*${t}*", html: "<p>${html_escape_text(t)}</p>" })
+        }
+        return
+    }
+    if tag == "hr" {
+        st.blocks.push(Block { kind: "hr", text: "", markdown: "---", html: "<hr>" })
+        return
+    }
+    if tag == "dt" || tag == "dd" || tag == "summary" {
+        let md: str = ""
+        let html: str = ""
+        let text: str = ""
+        collect_inline_children(d, node, mut st, mut md, mut html, mut text)
+        let t: str = collapse_ws(text)
+        if t.len() > 0 {
+            st.blocks.push(Block { kind: "paragraph", text: t, markdown: collapse_ws(md), html: "<p>${trim_html(html)}</p>" })
+        }
+        return
+    }
+    // Unknown block: recurse.
+    collect_flow(d, node, mut st)
+}
+
+fn merge_collected(mut st: RenderState, sub: RenderState) {
+    for img in sub.images { st.images.push(img.clone()) }
+    for e in sub.embeds { st.embeds.push(e.clone()) }
+    for c in sub.code_blocks { st.code_blocks.push(c.clone()) }
+    for q in sub.equations { st.equations.push(q.clone()) }
+    for f in sub.footnotes { st.footnotes.push(f.clone()) }
+}
+
+fn handle_list(d: Dom, node: u64, ordered: bool, mut st: RenderState) {
+    let items: Vec<u64> = find_all(d, node, "li")
+    if items.len() == 0 { return }
+    let md: str = ""
+    let html: str = "<${if ordered { "ol" } else { "ul" }}>"
+    let texts: Vec<str> = Vec.new<str>()
+    let idx: u64 = 1u64
+    for li in items {
+        let imd: str = ""
+        let ihtml: str = ""
+        let itext: str = ""
+        collect_inline_children(d, li, mut st, mut imd, mut ihtml, mut itext)
+        let t: str = collapse_ws(itext)
+        if t.len() == 0 { continue }
+        let m: str = collapse_ws(imd)
+        let marker: str = if ordered { "${idx}. " } else { "- " }
+        if md.len() > 0 { std.text.push_byte(mut md, '\n') }
+        std.text.push(mut md, marker)
+        std.text.push(mut md, m)
+        let h: str = trim_html(ihtml)
+        std.text.push(mut html, "<li>$h</li>")
+        texts.push(t)
+        idx += 1u64
+    }
+    std.text.push(mut html, "</${if ordered { "ol" } else { "ul" }}>")
+    let txt: str = std.text.join(texts, "\n")
+    if txt.len() > 0 {
+        st.blocks.push(Block { kind: "list", text: txt, markdown: md, html })
+    }
+}
+
+fn is_data_table(d: Dom, node: u64) -> bool {
+    let rows: Vec<u64> = find_all(d, node, "tr")
+    if rows.len() < 2u64 { return false }
+    let cells: Vec<u64> = find_all(d, node, "td")
+    let ths: Vec<u64> = find_all(d, node, "th")
+    if cells.len() + ths.len() < 4u64 { return false }
+    // Layout tables typically have one row or a single content cell.
+    let max_cells: u64 = 0u64
+    for r in rows {
+        let c: u64 = 0u64
+        for child in d.nodes[r].children {
+            let t: str = d.nodes[child].tag
+            if t == "td" || t == "th" { c += 1u64 }
+        }
+        if c > max_cells { max_cells = c }
+    }
+    max_cells >= 2u64
+}
+
+fn handle_table(d: Dom, node: u64, mut st: RenderState) {
+    let rows: Vec<u64> = find_all(d, node, "tr")
+    let md: str = ""
+    let html: str = "<table>"
+    let text_lines: Vec<str> = Vec.new<str>()
+    let header_written: bool = false
+    let row_idx: u64 = 0u64
+    for r in rows {
+        let cells_md: Vec<str> = Vec.new<str>()
+        let cells_html: str = ""
+        let cells_text: Vec<str> = Vec.new<str>()
+        let count: u64 = 0u64
+        for child in d.nodes[r].children {
+            let t: str = d.nodes[child].tag
+            if t != "td" && t != "th" { continue }
+            let cmd: str = ""
+            let chtml: str = ""
+            let ctext: str = ""
+            collect_inline_children(d, child, mut st, mut cmd, mut chtml, mut ctext)
+            let cm: str = collapse_ws(cmd)
+            let ct: str = collapse_ws(ctext)
+            cells_md.push(cm)
+            cells_text.push(ct)
+            std.text.push(mut cells_html, "<$t>${trim_html(chtml)}</$t>")
+            count += 1u64
+        }
+        if count == 0u64 { continue }
+        if md.len() > 0 { std.text.push_byte(mut md, '\n') }
+        std.text.push(mut md, "| ")
+        let ci: u64 = 0u64
+        while ci < cells_md.len() {
+            if ci > 0u64 { std.text.push(mut md, " | ") }
+            std.text.push(mut md, cells_md[ci])
+            ci += 1u64
+        }
+        std.text.push(mut md, " |")
+        if row_idx == 0u64 && !header_written {
+            std.text.push_byte(mut md, '\n')
+            std.text.push(mut md, "| ")
+            let hj: u64 = 0u64
+            while hj < cells_md.len() {
+                if hj > 0u64 { std.text.push(mut md, " | ") }
+                std.text.push(mut md, "---")
+                hj += 1u64
+            }
+            std.text.push(mut md, " |")
+            header_written = true
+        }
+        std.text.push(mut html, "<tr>$cells_html</tr>")
+        text_lines.push(std.text.join(cells_text, " | "))
+        row_idx += 1u64
+    }
+    std.text.push(mut html, "</table>")
+    let txt: str = std.text.join(text_lines, "\n")
+    if txt.len() > 0 {
+        st.blocks.push(Block { kind: "table", text: txt, markdown: md, html })
+    }
+}
+
+fn detect_code_language(d: Dom, pre: u64) -> str {
+    let pre_cls: str = Dom.class_text(d, pre)
+    let lang: str = lang_from_class(pre_cls)
+    if lang.len() == 0 {
+        let codes: Vec<u64> = find_all(d, pre, "code")
+        if codes.len() > 0 {
+            lang = lang_from_class(Dom.class_text(d, codes[0]))
+        }
+    }
+    lang
+}
+
+fn lang_from_class(cls: str) -> str {
+    let tokens: Vec<str> = cls.split(" ")
+    for t in tokens {
+        if t.starts_with("language-") {
+            let cut: u64 = 9u64
+            let v: view str = t[cut..t.len()]
+            return v.to_owned()
+        }
+        if t.starts_with("lang-") {
+            let cut: u64 = 5u64
+            let v: view str = t[cut..t.len()]
+            return v.to_owned()
+        }
+    }
+    ""
+}
+
+fn trim_trailing_newlines(s: str) -> str {
+    let n: u64 = s.len()
+    let end: u64 = n
+    while end > 0 && (s.byte(end - 1) == '\n' || s.byte(end - 1) == '\r') { end -= 1 }
+    let v: view str = s[0..end]
+    v.to_owned()
+}
+
+fn collect_inline_children(d: Dom, node: u64, mut st: RenderState, mut md: str, mut html: str, mut text: str) {
+    let count: u64 = d.nodes[node].children.len()
+    let k: u64 = 0
+    while k < count {
+        let c: u64 = d.nodes[node].children[k]
+        render_inline(d, c, mut st, mut md, mut html, mut text)
+        if d.nodes[c].trail_space && !out_has_space(text) {
+            std.text.push_byte(mut md, ' ')
+            std.text.push_byte(mut html, ' ')
+            std.text.push_byte(mut text, ' ')
+        }
+        k += 1
+    }
+}
+
+fn collect_inline_children_skip(d: Dom, node: u64, skip_tag: str, mut st: RenderState, mut md: str, mut html: str, mut text: str) {
+    let count: u64 = d.nodes[node].children.len()
+    let k: u64 = 0
+    while k < count {
+        let c: u64 = d.nodes[node].children[k]
+        if d.nodes[c].tag != skip_tag {
+            render_inline(d, c, mut st, mut md, mut html, mut text)
+        }
+        k += 1
+    }
+}
+
+pub fn html_escape_text(s: str) -> str {
+    let out: str = ""
+    let n: u64 = s.len()
+    let i: u64 = 0
+    while i < n {
+        let b: u8 = s.byte(i)
+        if b == '&' { std.text.push(mut out, "&amp;") }
+        else if b == '<' { std.text.push(mut out, "&lt;") }
+        else if b == '>' { std.text.push(mut out, "&gt;") }
+        else {
+            if b < 128u8 {
+                std.text.push_byte(mut out, b)
+                i += 1
+            } else {
+                let step: u64 = utf8_step(s, i)
+                let v: view str = s[i..i + step]
+                std.text.push(mut out, v)
+                i += step
+            }
+            continue
+        }
+        i += 1
+    }
+    out
+}
+
+pub fn html_escape_attr(s: str) -> str {
+    let out: str = ""
+    let n: u64 = s.len()
+    let i: u64 = 0
+    while i < n {
+        let b: u8 = s.byte(i)
+        if b == '&' { std.text.push(mut out, "&amp;") }
+        else if b == '<' { std.text.push(mut out, "&lt;") }
+        else if b == '>' { std.text.push(mut out, "&gt;") }
+        else if b == '"' { std.text.push(mut out, "&quot;") }
+        else {
+            if b < 128u8 {
+                std.text.push_byte(mut out, b)
+                i += 1
+            } else {
+                let step: u64 = utf8_step(s, i)
+                let v: view str = s[i..i + step]
+                std.text.push(mut out, v)
+                i += step
+            }
+            continue
+        }
+        i += 1
+    }
+    out
+}
+
+fn out_has_space(s: str) -> bool {
+    let n: u64 = s.len()
+    if n == 0u64 { return true }
+    is_ws(s.byte(n - 1u64))
+}
+
+pub fn is_footnote_href(href: str) -> bool {
+    if !href.starts_with("#") { return false }
+    href.starts_with("#fn") || href.starts_with("#note") || href.starts_with("#ref")
+        || href.starts_with("#cite") || contains_ci(href, "footnote") || contains_ci(href, "endnote")
+}
+
+pub fn is_footnote_ref(d: Dom, node: u64) -> bool {
+    let p: u64 = d.nodes[node].parent
+    if p == 0u64 || d.nodes[p].tag != "a" { return false }
+    is_footnote_href(node_attr(d, p, "href"))
+}
+
+fn footnote_number(d: Dom, li: u64, fallback: u64) -> u64 {
+    let id: str = node_attr(d, li, "id")
+    let n: u64 = id.len()
+    let end: u64 = n
+    let start: u64 = end
+    while start > 0u64 {
+        let b: u8 = id.byte(start - 1u64)
+        if b >= '0' && b <= '9' { start -= 1u64 } else { break }
+    }
+    if start < end {
+        let v: u64 = 0u64
+        let i: u64 = start
+        while i < end {
+            v = v * 10u64 + (id.byte(i) - '0').to_u64()
+            i += 1u64
+        }
+        if v > 0u64 { return v }
+    }
+    fallback
+}
+
+fn handle_footnote_section(d: Dom, node: u64, mut st: RenderState) {
+    let items: Vec<u64> = find_all(d, node, "li")
+    if items.len() == 0u64 { return }
+    let md: str = ""
+    let idx: u64 = 1u64
+    for li in items {
+        let num: u64 = footnote_number(d, li, idx)
+        let t: str = text_plain_of(d, li)
+        if t.len() > 0u64 {
+            let md_text: str = t.clone()
+            if md.len() > 0u64 { std.text.push_byte(mut md, '\n') }
+            std.text.push(mut md, "[^${num}]: $md_text")
+            if st.footnotes.len() == 0u64 || !has_footnote(st, num) {
+                st.footnotes.push(FootnoteItem { number: num, text: t.clone(), markdown: md_text })
+            }
+        }
+        idx += 1u64
+    }
+    let html: str = "<ol class=\"footnotes\">"
+    let text: str = ""
+    idx = 1u64
+    for li in items {
+        let num: u64 = footnote_number(d, li, idx)
+        let t: str = text_plain_of(d, li)
+        if t.len() > 0u64 {
+            if text.len() > 0u64 { std.text.push_byte(mut text, '\n') }
+            std.text.push(mut text, "[${num}] $t")
+            let id: str = node_attr(d, li, "id")
+            if id.len() > 0u64 {
+                std.text.push(mut html, "<li id=\"${html_escape_attr(id)}\">${html_escape_text(t)}</li>")
+            } else {
+                std.text.push(mut html, "<li>${html_escape_text(t)}</li>")
+            }
+        }
+        idx += 1u64
+    }
+    std.text.push(mut html, "</ol>")
+    if md.len() > 0u64 {
+        st.blocks.push(Block { kind: "footnotes", text, markdown: md, html })
+    }
+}
+
+priv fn has_footnote(st: RenderState, num: u64) -> bool {
+    for f in st.footnotes {
+        if f.number == num { return true }
+    }
+    false
+}
+
+fn append_plain_raw(raw: str, mut text: str) {
+    let n: u64 = raw.len()
+    if n == 0u64 { return }
+    let i: u64 = 0u64
+    while i < n && raw.byte(i) < 128u8 && is_ws(raw.byte(i)) { i += 1u64 }
+    if i >= n {
+        if text.len() > 0u64 && !out_has_space(text) { std.text.push_byte(mut text, ' ') }
+        return
+    }
+    if i > 0u64 && !out_has_space(text) { std.text.push_byte(mut text, ' ') }
+    let pending_space: bool = false
+    while i < n {
+        let b: u8 = raw.byte(i)
+        if b < 128u8 && is_ws(b) {
+            pending_space = true
+            i += 1u64
+            continue
+        }
+        if pending_space && !out_has_space(text) { std.text.push_byte(mut text, ' ') }
+        pending_space = false
+        if b < 128u8 {
+            std.text.push_byte(mut text, b)
+            i += 1u64
+        } else {
+            let step: u64 = utf8_step(raw, i)
+            let v: view str = raw[i..i + step]
+            std.text.push(mut text, v)
+            i += step
+        }
+    }
+    if pending_space && text.len() > 0u64 && !out_has_space(text) {
+        std.text.push_byte(mut text, ' ')
+    }
+}
+
+fn render_inline_plain(d: Dom, node: u64, mut text: str) {
+    let tag: str = d.nodes[node].tag
+    if tag == "" {
+        append_plain_raw(d.nodes[node].text, mut text)
+        return
+    }
+    if tag == "br" {
+        std.text.push_byte(mut text, '\n')
+        return
+    }
+    if tag == "img" {
+        let alt: str = collapse_ws(node_attr(d, node, "alt"))
+        if alt.len() > 0u64 {
+            if !out_has_space(text) { std.text.push_byte(mut text, ' ') }
+            std.text.push(mut text, alt)
+        }
+        return
+    }
+    if tag == "picture" {
+        let count: u64 = d.nodes[node].children.len()
+        let k: u64 = 0
+        while k < count {
+            let c: u64 = d.nodes[node].children[k]
+            if d.nodes[c].tag == "img" { render_inline_plain(d, c, mut text) }
+            k += 1
+        }
+        return
+    }
+    if tag == "source" { return }
+    if tag == "iframe" || tag == "video" || tag == "audio" { return }
+    if tag == "math" {
+        let latex: str = node_attr(d, node, "alttext")
+        if latex.len() > 0u64 {
+            if !out_has_space(text) { std.text.push_byte(mut text, ' ') }
+            std.text.push(mut text, latex)
+        }
+        return
+    }
+    if tag == "sup" {
+        let t: str = collapse_ws(text_content(d, node))
+        if t.len() > 0u64 {
+            if is_footnote_ref(d, node) {
+                if text.len() > 0u64 && !out_has_space(text) { std.text.push_byte(mut text, ' ') }
+                std.text.push(mut text, "[${t}]")
+            } else {
+                if text.len() > 0u64 && !out_has_space(text) { std.text.push_byte(mut text, ' ') }
+                std.text.push(mut text, t)
+            }
+        }
+        return
+    }
+    if node_skipped(d, node) { return }
+    let count: u64 = d.nodes[node].children.len()
+    let k: u64 = 0
+    while k < count {
+        let c: u64 = d.nodes[node].children[k]
+        render_inline_plain(d, c, mut text)
+        if d.nodes[c].trail_space && !out_has_space(text) { std.text.push_byte(mut text, ' ') }
+        k += 1
+    }
+}
+
+pub fn append_raw_text(raw: str, mut md: str, mut html: str, mut text: str) {
+    let n: u64 = raw.len()
+    if n == 0u64 { return }
+    let leading: bool = is_ws(raw.byte(0u64))
+    let trailing: bool = is_ws(raw.byte(n - 1u64))
+    let collapsed: str = collapse_ws(raw)
+    if collapsed.len() == 0u64 {
+        if !out_has_space(text) {
+            std.text.push_byte(mut text, ' ')
+            std.text.push_byte(mut md, ' ')
+            std.text.push_byte(mut html, ' ')
+        }
+        return
+    }
+    if leading && !out_has_space(text) {
+        std.text.push_byte(mut text, ' ')
+        std.text.push_byte(mut md, ' ')
+        std.text.push_byte(mut html, ' ')
+    }
+    std.text.push(mut text, collapsed)
+    std.text.push(mut md, collapsed)
+    std.text.push(mut html, html_escape_text(collapsed))
+    if trailing && !out_has_space(text) {
+        std.text.push_byte(mut text, ' ')
+        std.text.push_byte(mut md, ' ')
+        std.text.push_byte(mut html, ' ')
+    }
+}
+
+fn trim_copy(s: str) -> str {
+    s.trim()
+}
+
+fn render_inline(d: Dom, node: u64, mut st: RenderState, mut md: str, mut html: str, mut text: str) {
+    if st.text_only {
+        render_inline_plain(d, node, mut text)
+        return
+    }
+    let tag: str = d.nodes[node].tag
+    if tag == "" {
+        append_raw_text(d.nodes[node].text, mut md, mut html, mut text)
+        return
+    }
+    if tag == "iframe" {
+        let src: str = node_attr(d, node, "src")
+        match resolve_url(st.base, src) {
+            .Some(u) => {
+                let out: str = normalize_embed(u)
+                st.embeds.push(EmbedItem { src: out.clone() })
+                let label: str = embed_label(out)
+                if md.len() > 0 && !out_has_space(md) { std.text.push_byte(mut md, ' ') }
+                std.text.push(mut md, "[$label]($out)")
+                std.text.push(mut html, "<a href=\"${html_escape_attr(out)}\">$label</a>")
+                if text.len() > 0 && !out_has_space(text) { std.text.push_byte(mut text, ' ') }
+                std.text.push(mut text, label)
+            },
+            .None => {},
+        }
+        return
+    }
+    if tag == "math" {
+        render_math(d, node, mut st, mut md, mut html, mut text)
+        return
+    }
+    if node_skipped(d, node) {
+        return
+    }
+    if tag == "br" {
+        std.text.push_byte(mut text, '\n')
+        std.text.push_byte(mut md, '\n')
+        std.text.push(mut html, "<br>")
+        return
+    }
+    if tag == "img" {
+        render_img(d, node, mut st, mut md, mut html, mut text)
+        return
+    }
+    if tag == "picture" {
+        render_picture(d, node, mut st, mut md, mut html, mut text)
+        return
+    }
+    if tag == "source" {
+        return
+    }
+    if tag == "video" || tag == "audio" {
+        let src: str = node_attr(d, node, "src")
+        if src.len() > 0 {
+            match resolve_url(st.base, src) {
+                .Some(u) => {
+                    st.embeds.push(EmbedItem { src: u.clone() })
+                    if md.len() > 0 { std.text.push_byte(mut md, ' ') }
+                    std.text.push(mut md, "[${tag}]($u)")
+                },
+                .None => {},
+            }
+        }
+        collect_inline_children(d, node, mut st, mut md, mut html, mut text)
+        return
+    }
+    if tag == "sup" {
+        let t: str = collapse_ws(text_content(d, node))
+        if t.len() > 0 {
+            if is_footnote_ref(d, node) {
+                std.text.push(mut md, "[^${t}]")
+                if text.len() > 0 && !out_has_space(text) { std.text.push_byte(mut text, ' ') }
+                if text.len() > 0u64 { std.text.push(mut text, "[${t}]") } else { std.text.push(mut text, "[${t}]") }
+            } else {
+                std.text.push(mut md, "<sup>${html_escape_text(t)}</sup>")
+                if text.len() > 0 && !out_has_space(text) { std.text.push_byte(mut text, ' ') }
+                std.text.push(mut text, t)
+            }
+            std.text.push(mut html, "<sup>${html_escape_text(t)}</sup>")
+        }
+        return
+    }
+    if tag == "strong" || tag == "b" {
+        let smd: str = ""
+        let shtml: str = ""
+        let stext: str = ""
+        collect_inline_children(d, node, mut st, mut smd, mut shtml, mut stext)
+        let m: str = trim_copy(smd)
+        let t: str = collapse_ws(stext)
+        if t.len() == 0 { return }
+        if md.len() > 0 && !out_has_space(md) { std.text.push_byte(mut md, ' ') }
+        std.text.push(mut md, "**${m}**")
+        std.text.push(mut html, "<strong>${trim_html(shtml)}</strong>")
+        if text.len() > 0 && !out_has_space(text) { std.text.push_byte(mut text, ' ') }
+        std.text.push(mut text, t)
+        return
+    }
+    if tag == "em" || tag == "i" {
+        let smd: str = ""
+        let shtml: str = ""
+        let stext: str = ""
+        collect_inline_children(d, node, mut st, mut smd, mut shtml, mut stext)
+        let m: str = trim_copy(smd)
+        let t: str = collapse_ws(stext)
+        if t.len() == 0 { return }
+        if md.len() > 0 && !out_has_space(md) { std.text.push_byte(mut md, ' ') }
+        std.text.push(mut md, "*${m}*")
+        std.text.push(mut html, "<em>${trim_html(shtml)}</em>")
+        if text.len() > 0 && !out_has_space(text) { std.text.push_byte(mut text, ' ') }
+        std.text.push(mut text, t)
+        return
+    }
+    if tag == "code" || tag == "kbd" || tag == "samp" {
+        let t: str = collapse_ws(text_content(d, node))
+        if t.len() == 0 { return }
+        std.text.push(mut md, "`$t`")
+        std.text.push(mut html, "<code>${html_escape_text(t)}</code>")
+        if text.len() > 0 && !out_has_space(text) { std.text.push_byte(mut text, ' ') }
+        std.text.push(mut text, t)
+        return
+    }
+    if tag == "a" {
+        let raw_href: str = node_attr(d, node, "href")
+        let smd: str = ""
+        let shtml: str = ""
+        let stext: str = ""
+        collect_inline_children(d, node, mut st, mut smd, mut shtml, mut stext)
+        let t: str = collapse_ws(stext)
+        let m: str = trim_copy(smd)
+        if m.len() == 0 && t.len() > 0 { smd = t.clone(); }
+        if is_footnote_href(raw_href) {
+            if m.len() > 0u64 { std.text.push(mut md, m) }
+            let inner_html: str = if shtml.len() > 0u64 { trim_html(shtml) } else { html_escape_text(t.clone()) }
+            std.text.push(mut html, "<a href=\"${html_escape_attr(raw_href)}\">$inner_html</a>")
+            if text.len() > 0 && !out_has_space(text) { std.text.push_byte(mut text, ' ') }
+            std.text.push(mut text, t)
+            return
+        }
+        let resolved: Option<str> = resolve_url(st.base, raw_href)
+        match resolved {
+            .Some(u) => {
+                let link_text: str = if m.len() > 0 { m } else { t.clone() }
+                if md.len() > 0 && !out_has_space(md) { std.text.push_byte(mut md, ' ') }
+                std.text.push(mut md, "[$link_text]($u)")
+                let inner_html: str = if shtml.len() > 0 { trim_html(shtml) } else { html_escape_text(t.clone()) }
+                std.text.push(mut html, "<a href=\"${html_escape_attr(u)}\">$inner_html</a>")
+                if text.len() > 0 && !out_has_space(text) { std.text.push_byte(mut text, ' ') }
+                std.text.push(mut text, t)
+            },
+            .None => {
+                if shtml.len() > 0 { std.text.push(mut html, trim_html(shtml)) }
+                else if t.len() > 0 { std.text.push(mut html, html_escape_text(t.clone())) }
+                if m.len() > 0 { std.text.push(mut md, m) }
+                if text.len() > 0 && !out_has_space(text) { std.text.push_byte(mut text, ' ') }
+                std.text.push(mut text, t)
+            },
+        }
+        return
+    }
+    if tag == "del" || tag == "s" || tag == "strike" {
+        let smd: str = ""
+        let shtml: str = ""
+        let stext: str = ""
+        collect_inline_children(d, node, mut st, mut smd, mut shtml, mut stext)
+        let t: str = collapse_ws(stext)
+        if t.len() == 0 { return }
+        std.text.push(mut md, "~~${trim_copy(smd)}~~")
+        std.text.push(mut html, "<del>${trim_html(shtml)}</del>")
+        std.text.push(mut text, t)
+        return
+    }
+    if tag == "sub" {
+        let t: str = collapse_ws(text_content(d, node))
+        if t.len() > 0 {
+            std.text.push(mut html, "<sub>${html_escape_text(t)}</sub>")
+            std.text.push(mut text, t)
+            std.text.push(mut md, t)
+        }
+        return
+    }
+    if tag == "button" || tag == "label" || tag == "input" { return }
+    // Generic inline container.
+    collect_inline_children(d, node, mut st, mut md, mut html, mut text)
+}
+
+fn node_attr(d: Dom, node: u64, name: str) -> str {
+    for a in d.nodes[node].attrs {
+        if a.name == name { return a.value.clone() }
+    }
+    ""
+}
+
+fn render_img(d: Dom, node: u64, mut st: RenderState, mut md: str, mut html: str, mut text: str) {
+    let alt: str = collapse_ws(node_attr(d, node, "alt"))
+    let raw_src: str = img_src(d, node)
+    if raw_src.len() == 0 { return }
+    let resolved: Option<str> = resolve_url(st.base, raw_src)
+    match resolved {
+        .Some(src) => {
+            // Skip data: image payloads (already rejected by resolve_url).
+            if src.starts_with("data:") || src.starts_with("javascript:") { return }
+            if !has_image(st, src) {
+                st.images.push(ImageItem { src: src.clone(), alt: alt.clone() })
+            }
+            if md.len() > 0 && !out_has_space(md) { std.text.push_byte(mut md, ' ') }
+            std.text.push(mut md, "![$alt]($src)")
+            std.text.push(mut html, "<img src=\"${html_escape_attr(src)}\" alt=\"${html_escape_attr(alt)}\">")
+            if alt.len() > 0 {
+                if text.len() > 0 && !out_has_space(text) { std.text.push_byte(mut text, ' ') }
+                std.text.push(mut text, alt)
+            }
+        },
+        .None => {},
+    }
+}
+
+fn has_image(st: RenderState, src: str) -> bool {
+    for i in st.images {
+        if i.src == src { return true }
+    }
+    false
+}
+
+fn img_src(d: Dom, node: u64) -> str {
+    let src: str = node_attr(d, node, "src")
+    if src.len() > 0 && !src.starts_with("data:") { return src }
+    let data_src: str = node_attr(d, node, "data-src")
+    if data_src.len() > 0 && !data_src.starts_with("data:") && !data_src.starts_with("javascript:") { return data_src }
+    let srcset: str = node_attr(d, node, "srcset")
+    if srcset.len() > 0 { return best_srcset(srcset) }
+    ""
+}
+
+fn best_srcset(srcset: str) -> str {
+    let parts: Vec<str> = srcset.split(",")
+    let best_url: str = ""
+    let best_w: f64 = -1.0
+    for p in parts {
+        let t: str = collapse_ws(p)
+        if t.len() == 0 { continue }
+        let toks: Vec<str> = t.split(" ")
+        let url: str = toks[0].clone()
+        let w: f64 = 1.0
+        if toks.len() > 1 {
+            let d: str = toks[1]
+            let num: str = ""
+            let n: u64 = d.len()
+            let i: u64 = 0
+            while i < n {
+                let b: u8 = d.byte(i)
+                if (b >= '0' && b <= '9') || b == '.' {
+                    let v: view str = d[i..i + 1]
+                    std.text.push(mut num, v)
+                }
+                i += 1
+            }
+            let parsed: Option<f64> = try { Option.Some(std.num.parse_f64(num)?) } catch { std.Malformed { .. } => .None }
+            match parsed {
+                .Some(v) => w = v,
+                .None => {},
+            }
+        }
+        if w > best_w {
+            best_w = w
+            best_url = url
+        }
+    }
+    best_url
+}
+
+fn render_picture(d: Dom, node: u64, mut st: RenderState, mut md: str, mut html: str, mut text: str) {
+    let best: str = ""
+    let img_fallback: str = ""
+    let alt: str = ""
+    // Prefer responsive <source srcset> / <img srcset> over the plain fallback src.
+    let count: u64 = d.nodes[node].children.len()
+    let k: u64 = 0
+    while k < count {
+        let c: u64 = d.nodes[node].children[k]
+        let t: str = d.nodes[c].tag
+        if t == "source" {
+            let ss: str = node_attr(d, c, "srcset")
+            if ss.len() > 0 && best.len() == 0 {
+                let cand: str = best_srcset(ss)
+                if cand.len() > 0 { best = cand }
+            }
+            if node_attr(d, c, "src").len() > 0 && best.len() == 0 {
+                best = node_attr(d, c, "src")
+            }
+        } else if t == "img" {
+            alt = collapse_ws(node_attr(d, c, "alt"))
+            let ss: str = node_attr(d, c, "srcset")
+            if ss.len() > 0 && best.len() == 0 {
+                let cand: str = best_srcset(ss)
+                if cand.len() > 0 { best = cand }
+            }
+            let src: str = node_attr(d, c, "src")
+            if src.len() > 0 && !src.starts_with("data:") && img_fallback.len() == 0 {
+                img_fallback = src
+            }
+        }
+        k += 1
+    }
+    if best.len() == 0 { best = img_fallback }
+    if best.len() == 0 { return }
+    match resolve_url(st.base, best) {
+        .Some(src) => {
+            if !has_image(st, src) {
+                st.images.push(ImageItem { src: src.clone(), alt: alt.clone() })
+            }
+            if md.len() > 0 && !out_has_space(md) { std.text.push_byte(mut md, ' ') }
+            std.text.push(mut md, "![$alt]($src)")
+            std.text.push(mut html, "<img src=\"${html_escape_attr(src)}\" alt=\"${html_escape_attr(alt)}\">")
+            if alt.len() > 0 {
+                if text.len() > 0 && !out_has_space(text) { std.text.push_byte(mut text, ' ') }
+                std.text.push(mut text, alt)
+            }
+        },
+        .None => {},
+    }
+}
+
+fn normalize_embed(src: str) -> str {
+    let lo: str = std.text.ascii_lower_str(src)
+    if lo.contains("youtube.com/embed/") || lo.contains("youtube-nocookie.com/embed/") {
+        let at: u64 = match try_find_str(src, "/embed/") { .Some(v) => v + 7u64, .None => return src.clone() }
+        let n: u64 = src.len()
+        let end: u64 = at
+        while end < n {
+            let b: u8 = src.byte(end)
+            if b == '?' || b == '#' || b == '&' || b == '/' { break }
+            end += 1
+        }
+        let v: view str = src[at..end]
+        let id: str = v.to_owned()
+        return "https://www.youtube.com/watch?v=${id}"
+    }
+    src.clone()
+}
+
+fn try_find_str(s: str, needle: str) -> Option<u64> {
+    try { .Some(s.find(needle)?) } catch { NotFound { .. } => .None }
+}
+
+fn embed_label(src: str) -> str {
+    let lo: str = std.text.ascii_lower_str(src)
+    if lo.contains("youtube.com") || lo.contains("youtu.be") { return "YouTube" }
+    if lo.contains("vimeo.com") { return "Vimeo" }
+    if lo.contains("twitter.com") || lo.contains("x.com") { return "Post" }
+    "Embed"
+}
+
+fn render_math(d: Dom, node: u64, mut st: RenderState, mut md: str, mut html: str, mut text: str) {
+    let latex: str = node_attr(d, node, "alttext")
+    if latex.len() == 0 { latex = collapse_ws(text_content(d, node)) }
+    if latex.len() == 0 { return }
+    let display: bool = node_attr(d, node, "display") == "block" || node_attr(d, node, "mode") == "display"
+    st.equations.push(EquationItem { latex: latex.clone(), display })
+    let fmt: str = if display { "$$\n${latex}\n$$" } else { "$${latex}$" }
+    if md.len() > 0 && !out_has_space(md) { std.text.push_byte(mut md, ' ') }
+    if display {
+        std.text.push(mut md, "$$\n")
+        std.text.push(mut md, latex)
+        std.text.push(mut md, "\n$$")
+    } else {
+        std.text.push_byte(mut md, '$')
+        std.text.push(mut md, latex)
+        std.text.push_byte(mut md, '$')
+    }
+    let hfmt: str = "${fmt}"
+    std.text.push(mut html, "<span class=\"math\">${html_escape_text(hfmt)}</span>")
+    if text.len() > 0 && !out_has_space(text) { std.text.push_byte(mut text, ' ') }
+    std.text.push(mut text, latex)
+}
+
+/// Footnotes are registered from list items in a footnote section; kept simple and
+/// compatible with `blocks` output.
+pub fn register_footnote(mut st: RenderState, number: u64, text: str, markdown: str) {
+    st.footnotes.push(FootnoteItem { number, text: text.clone(), markdown: markdown.clone() })
+}
+
+pub fn empty_body() -> BodyResult {
+    BodyResult {
+        root: 0u64,
+        is_article: false,
+        confidence: 0.0,
+        blocks: Vec.new<Block>(),
+        block_count: 0u64,
+        text: "",
+        markdown: "",
+        html: "",
+        word_count: 0u64,
+        images: Vec.new<ImageItem>(),
+        embeds: Vec.new<EmbedItem>(),
+        code_blocks: Vec.new<CodeBlock>(),
+        equations: Vec.new<EquationItem>(),
+        footnotes: Vec.new<FootnoteItem>(),
+    }
+}
+
+pub struct TextOut {
+    pub title: str,
+    pub out: str,
+    pub count: u64,
+}
+
+fn text_append_block(mut st: TextOut, text: str) {
+    let t: str = trim_copy(text)
+    if t.len() == 0u64 { return }
+    if st.count > 0u64 { std.text.push(mut st.out, "\n\n") }
+    std.text.push(mut st.out, t)
+    st.count += 1u64
+}
+
+fn text_flow(d: Dom, parent: u64, mut st: TextOut) {
+    let pending: str = ""
+    let count: u64 = d.nodes[parent].children.len()
+    let k: u64 = 0u64
+    while k < count {
+        let child: u64 = d.nodes[parent].children[k]
+        let tag: str = d.nodes[child].tag
+        if tag == "" {
+            append_plain_raw(d.nodes[child].text, mut pending)
+            if d.nodes[child].trail_space && !out_has_space(pending) { std.text.push_byte(mut pending, ' ') }
+            k += 1u64
+            continue
+        }
+        if is_block_tag_for_flow(tag) {
+            let pt: str = collapse_ws(pending)
+            if pt.len() > 0u64 {
+                text_append_block(mut st, pt)
+                pending = ""
+            }
+            text_block(d, child, mut st)
+        } else {
+            if node_skipped(d, child) { k += 1u64; continue }
+            render_inline_plain(d, child, mut pending)
+            if d.nodes[child].trail_space && !out_has_space(pending) { std.text.push_byte(mut pending, ' ') }
+        }
+        k += 1u64
+    }
+    let pt: str = collapse_ws(pending)
+    if pt.len() > 0u64 { text_append_block(mut st, pt) }
+}
+
+fn text_plain_of(d: Dom, node: u64) -> str {
+    let out: str = ""
+    let count: u64 = d.nodes[node].children.len()
+    let k: u64 = 0u64
+    while k < count {
+        render_inline_plain(d, d.nodes[node].children[k], mut out)
+        k += 1u64
+    }
+    collapse_ws(out)
+}
+
+fn text_block(d: Dom, node: u64, mut st: TextOut) {
+    let tag: str = d.nodes[node].tag
+    if (tag == "section" || tag == "div") && fn_section(d, node) {
+        let items: Vec<u64> = find_all(d, node, "li")
+        if items.len() > 0u64 {
+            let lines: str = ""
+            let idx: u64 = 1u64
+            for li in items {
+                let num: u64 = footnote_number(d, li, idx)
+                let t: str = text_plain_of(d, li)
+                if t.len() > 0u64 {
+                    if lines.len() > 0u64 { std.text.push_byte(mut lines, '\n') }
+                    std.text.push(mut lines, "[${num}] $t")
+                }
+                idx += 1u64
+            }
+            if lines.len() > 0u64 { text_append_block(mut st, lines) }
+            return
+        }
+    }
+    if tag == "div" || tag == "section" || tag == "article" || tag == "main" || tag == "header" || tag == "address" || tag == "details" || tag == "blockquote" {
+        text_flow(d, node, mut st)
+        return
+    }
+    if tag == "p" || tag == "h1" || tag == "h2" || tag == "h3" || tag == "h4" || tag == "h5" || tag == "h6"
+        || tag == "figcaption" || tag == "dt" || tag == "dd" || tag == "summary" {
+        let t: str = text_plain_of(d, node)
+        if t.len() > 0u64 && !(tag == "h1" && t == st.title) {
+            text_append_block(mut st, t)
+        }
+        return
+    }
+    if tag == "pre" {
+        let raw: str = trim_trailing_newlines(text_content_raw_pub(d, node))
+        if raw.len() > 0u64 {
+            if st.count > 0u64 { std.text.push(mut st.out, "\n\n") }
+            std.text.push(mut st.out, raw)
+            st.count += 1u64
+        }
+        return
+    }
+    if tag == "ul" || tag == "ol" {
+        let items: Vec<u64> = find_all(d, node, "li")
+        let joined: str = ""
+        for li in items {
+            let t: str = text_plain_of(d, li)
+            if t.len() > 0u64 {
+                if joined.len() > 0u64 { std.text.push_byte(mut joined, '\n') }
+                std.text.push(mut joined, t)
+            }
+        }
+        if joined.len() > 0u64 { text_append_block(mut st, joined) }
+        return
+    }
+    if tag == "table" {
+        if is_data_table(d, node) {
+            let rows: Vec<u64> = find_all(d, node, "tr")
+            let joined: str = ""
+            for r in rows {
+                let line: str = ""
+                let cells: u64 = 0u64
+                for child in d.nodes[r].children {
+                    let ct: str = d.nodes[child].tag
+                    if ct != "td" && ct != "th" { continue }
+                    let t: str = text_plain_of(d, child)
+                    if cells > 0u64 { std.text.push(mut line, " | ") }
+                    std.text.push(mut line, t)
+                    cells += 1u64
+                }
+                if cells > 0u64 {
+                    if joined.len() > 0u64 { std.text.push_byte(mut joined, '\n') }
+                    std.text.push(mut joined, line)
+                }
+            }
+            if joined.len() > 0u64 { text_append_block(mut st, joined) }
+        } else {
+            let cells: Vec<u64> = find_all(d, node, "td")
+            let ths: Vec<u64> = find_all(d, node, "th")
+            for c in cells { text_flow(d, c, mut st) }
+            for c in ths { text_flow(d, c, mut st) }
+        }
+        return
+    }
+    if tag == "figure" {
+        let t: str = ""
+        let caps: Vec<u64> = find_all(d, node, "figcaption")
+        let count: u64 = d.nodes[node].children.len()
+        let k: u64 = 0u64
+        while k < count {
+            let c: u64 = d.nodes[node].children[k]
+            if d.nodes[c].tag != "figcaption" {
+                render_inline_plain(d, c, mut t)
+            }
+            k += 1u64
+        }
+        text_append_block(mut st, t)
+        for cap in caps {
+            let ct: str = text_plain_of(d, cap)
+            if ct.len() > 0u64 && !collapse_ws(t).contains(ct) {
+                text_append_block(mut st, ct)
+            }
+        }
+        return
+    }
+    if tag == "hr" { return }
+    text_flow(d, node, mut st)
+}
+
+/// Lean plain-text extraction used when only the text format is requested.
+pub fn render_text_only(d: Dom, root: u64, meta: MetaInfo) -> BodyResult {
+    let title: str = match meta.title { .Some(t) => t.clone(), .None => "" }
+    let st: TextOut = TextOut { title, out: "", count: 0u64 }
+    if root > 0u64 { text_flow(d, root, mut st) }
+    let wc: u64 = word_count(st.out)
+    BodyResult {
+        root,
+        is_article: true,
+        confidence: 0.0,
+        blocks: Vec.new<Block>(),
+        block_count: st.count,
+        text: st.out,
+        markdown: "",
+        html: "",
+        word_count: wc,
+        images: Vec.new<ImageItem>(),
+        embeds: Vec.new<EmbedItem>(),
+        code_blocks: Vec.new<CodeBlock>(),
+        equations: Vec.new<EquationItem>(),
+        footnotes: Vec.new<FootnoteItem>(),
+    }
+}

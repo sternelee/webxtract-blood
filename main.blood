@@ -1,0 +1,286 @@
+namespace webxtract
+
+pub const VERSION: str = "0.1.0"
+
+priv const HELP: str = "webxtract ${VERSION} - extract article metadata and body from HTML\n\nusage:\n  webxtract [extract] [options] [FILE]\n  webxtract bench ITER FILE... [options]\n\noptions:\n  --url URL             source page URL for link resolution and metadata\n  --format F            text, markdown or html (repeatable)\n  --formats LIST        comma-separated formats: text,markdown,html\n  --frontmatter         prepend YAML frontmatter to Markdown\n  --json                emit the full extraction result as JSON\n  --version             print the version\n  --help                print this help\n\nWith no FILE (or FILE is -), input is read from stdin.\nWith no --format, output is plain body text; with --format markdown/html the\nselected representation is printed. With --json the JSON document is printed.\n"
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args: Vec<str> = std.os.args()
+    let res: Option<u8> = try {
+        Option.Some(run_cli(args)?)
+    } catch {
+        std.sys.IoError { path: p, .. } => {
+            std.sys.Stdio.eprintln("I/O error: $p")
+            Option.Some(1u8)
+        },
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("invalid input encoding")
+            Option.Some(2u8)
+        },
+        std.Overflow { .. } => {
+            std.sys.Stdio.eprintln("error: number too large")
+            Option.Some(2u8)
+        },
+        ExtractError.EmptyInput => {
+            std.sys.Stdio.eprintln("error: empty HTML input")
+            Option.Some(1u8)
+        },
+        ExtractError.TooLarge => {
+            std.sys.Stdio.eprintln("error: input exceeds 10 MiB")
+            Option.Some(1u8)
+        },
+        ExtractError.NotHtml => {
+            std.sys.Stdio.eprintln("error: input is not HTML markup")
+            Option.Some(1u8)
+        },
+        ExtractError.BadOption { message: m } => {
+            std.sys.Stdio.eprintln("error: $m")
+            Option.Some(2u8)
+        },
+    }
+    match res {
+        .Some(code) => code,
+        .None => 1u8,
+    }
+}
+
+fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, ExtractError } {
+    if args.len() == 0u64 {
+        // Default: read stdin as HTML, text output.
+        let html: str = read_stdin()?
+        let opts: ExtractOptions = ExtractOptions.new()
+        let result: ExtractionResult = extract_html(html, opts)?
+        let out: str = output_text(result)
+        write_output(out)?
+        return 0u8
+    }
+    let first: str = args[0].clone()
+    if first == "--help" || first == "-h" || first == "help" {
+        write_output(HELP)?
+        return 0u8
+    }
+    if first == "--version" || first == "-V" || first == "version" {
+        write_output("webxtract ${VERSION}\n")?
+        return 0u8
+    }
+    let start: u64 = if first == "extract" { 1u64 } else { 0u64 }
+    if first == "bench" {
+        return run_bench(args, 1u64)?
+    }
+    let opts: ExtractOptions = ExtractOptions.new()
+    let state: CliState = CliState { opts, json: false, files: Vec.new<str>(), got_format: false, dashdash: false }
+    let st: CliState = state
+    parse_args(args, start, mut st)?
+    if st.files.len() == 0u64 {
+        let html: str = read_stdin()?
+        let result: ExtractionResult = extract_html(html, st.opts)?
+        if st.json {
+            write_output("${to_json(result)}\n")?
+        } else {
+            write_output(output_text(result))?
+        }
+        return 0u8
+    }
+    let n: u64 = st.files.len()
+    let htmls: Vec<str> = Vec.new<str>()
+    let fi: u64 = 0u64
+    while fi < n {
+        let path: str = st.files[fi].clone()
+        let html: str = if path == "-" { read_stdin()? } else { std.sys.Fs.read_text(path)? }
+        htmls.push(html)
+        fi += 1u64
+    }
+    let results: Vec<ExtractionResult> = extract_many(htmls, st.opts)?
+    let idx: u64 = 0u64
+    while idx < n {
+        let result: ExtractionResult = results[idx].clone()
+        if st.json {
+            write_output("${to_json(result)}\n")?
+        } else {
+            if n > 1u64 && idx > 0u64 { write_output("\n")? }
+            write_output(output_text(result))?
+        }
+        idx += 1u64
+    }
+    0u8
+}
+
+struct CliState {
+    pub opts: ExtractOptions,
+    pub json: bool,
+    pub files: Vec<str>,
+    pub got_format: bool,
+    pub dashdash: bool,
+}
+
+fn parse_args(args: Vec<str>, start: u64, mut st: CliState) -> u8 fails { ExtractError } {
+    let i: u64 = start
+    let n: u64 = args.len()
+    while i < n {
+        let a: str = args[i].clone()
+        if st.dashdash {
+            st.files.push(a)
+            i += 1u64
+            continue
+        }
+        if a == "--" {
+            st.dashdash = true
+            i += 1u64
+            continue
+        }
+        if a == "--json" {
+            st.json = true
+            i += 1u64
+            continue
+        }
+        if a == "--frontmatter" {
+            st.opts.frontmatter = true
+            i += 1u64
+            continue
+        }
+        if a == "--url" {
+            if i + 1u64 >= n { fail ExtractError.BadOption { message: "--url requires a value" } }
+            st.opts.url = .Some(args[i + 1u64].clone())
+            i += 2u64
+            continue
+        }
+        if a.starts_with("--url=") {
+            let cut: u64 = 6u64
+            let v: view str = a[cut..a.len()]
+            st.opts.url = .Some(v.to_owned())
+            i += 1u64
+            continue
+        }
+        if a == "--format" {
+            if i + 1u64 >= n { fail ExtractError.BadOption { message: "--format requires a value" } }
+            apply_formats(mut st, args[i + 1u64].clone())?
+            i += 2u64
+            continue
+        }
+        if a == "--formats" {
+            if i + 1u64 >= n { fail ExtractError.BadOption { message: "--formats requires a value" } }
+            apply_formats(mut st, args[i + 1u64].clone())?
+            i += 2u64
+            continue
+        }
+        if a.starts_with("--format=") {
+            let cut: u64 = 9u64
+            let v: view str = a[cut..a.len()]
+            apply_formats(mut st, v.to_owned())?
+            i += 1u64
+            continue
+        }
+        if a.starts_with("--formats=") {
+            let cut: u64 = 10u64
+            let v: view str = a[cut..a.len()]
+            apply_formats(mut st, v.to_owned())?
+            i += 1u64
+            continue
+        }
+        if a.starts_with("-") && a != "-" {
+            fail ExtractError.BadOption { message: "unknown option: $a" }
+        }
+        st.files.push(a)
+        i += 1u64
+    }
+    st.got_format
+    0u8
+}
+
+fn apply_formats(mut st: CliState, list: str) -> u8 fails { ExtractError } {
+    if !st.got_format {
+        st.opts.want_text = false
+        st.opts.want_markdown = false
+        st.opts.want_html = false
+        st.got_format = true
+    }
+    let parts: Vec<str> = list.split(",")
+    for p in parts {
+        let t: str = p.trim()
+        if t == "text" { st.opts.want_text = true }
+        else if t == "markdown" || t == "md" { st.opts.want_markdown = true }
+        else if t == "html" { st.opts.want_html = true }
+        else if t.len() > 0 { fail ExtractError.BadOption { message: "Unknown format '$t' (expected text, markdown or html)" } }
+    }
+    0u8
+}
+
+fn output_text(res: ExtractionResult) -> str {
+    let chosen: Option<str> = if res.want_markdown {
+        res.markdown
+    } else if res.want_html {
+        res.html
+    } else {
+        match res.body_text {
+            .Some(t) => .Some(t.clone()),
+            .None => .Some(""),
+        }
+    }
+    match chosen {
+        .Some(s) => {
+            if s.len() == 0u64 { "" }
+            else if s.byte(s.len() - 1u64) == '\n' { s }
+            else { "${s}\n" }
+        },
+        .None => "",
+    }
+}
+
+fn write_output(s: str) -> () needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(s)?
+}
+
+fn read_stdin() -> str needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let buf = std.bytes.Bytes.new()
+    while std.sys.Stdio.read_in(mut buf)? > 0u64 {}
+    buf.to_str()?
+}
+
+fn run_bench(args: Vec<str>, start: u64) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow, ExtractError } {
+    if start >= args.len() {
+        fail ExtractError.BadOption { message: "bench requires ITER and at least one FILE" }
+    }
+    let iters: u64 = std.num.parse_u64(args[start])?
+    if iters == 0u64 { fail ExtractError.BadOption { message: "ITER must be at least 1" } }
+    let opts: ExtractOptions = ExtractOptions.new()
+    let st: CliState = CliState { opts, json: false, files: Vec.new<str>(), got_format: false, dashdash: false }
+    let cst: CliState = st
+    parse_args(args, start + 1u64, mut cst)?
+    if cst.files.len() == 0u64 { fail ExtractError.BadOption { message: "bench requires at least one FILE" } }
+    let htmls: Vec<str> = Vec.new<str>()
+    let fi: u64 = 0u64
+    while fi < cst.files.len() {
+        let path: str = cst.files[fi].clone()
+        let html: str = if path == "-" { read_stdin()? } else { std.sys.Fs.read_text(path)? }
+        htmls.push(html)
+        fi += 1u64
+    }
+    // Warmup.
+    let wi: u64 = 0u64
+    while wi < htmls.len() {
+        let r: ExtractionResult = extract_html(htmls[wi], cst.opts)?
+        let _ = r.word_count
+        wi += 1u64
+    }
+    let checksum: u64 = 0u64
+    let pages: u64 = htmls.len()
+    let runs: u64 = iters * pages
+    let t0: u64 = std.perf.now_ns()
+    let it: u64 = 0u64
+    while it < iters {
+        let pi: u64 = 0u64
+        while pi < pages {
+            let r: ExtractionResult = extract_html(htmls[pi], cst.opts)?
+            checksum += r.word_count + r.body_block_ids.len()
+            pi += 1u64
+        }
+        it += 1u64
+    }
+    let t1: u64 = std.perf.now_ns()
+    let elapsed: u64 = if t1 >= t0 { t1 - t0 } else { 0u64 }
+    let per_page_us: u64 = if runs > 0u64 { elapsed / (runs * 1000u64) } else { 0u64 }
+    let pages_per_sec: u64 = if elapsed > 0u64 { runs * 1_000_000_000u64 / elapsed } else { 0u64 }
+    let out: str = "bench files=${pages} iterations=${iters} total_ns=${elapsed} per_page_us=${per_page_us} pages_per_sec=${pages_per_sec} checksum=${checksum}\n"
+    write_output(out)?
+    0u8
+}

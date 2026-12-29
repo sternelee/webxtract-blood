@@ -1,0 +1,331 @@
+namespace webxtract
+
+priv fn some_eq(v: Option<str>, expected: str) -> bool {
+    match v {
+        .Some(x) => x == expected,
+        .None => false,
+    }
+}
+
+fn html_article(name: str, date_text: str) -> str {
+    let body = "<p>In experiment 0 each worker takes a message off the queue and processes it. We can control the number of jobs in flight by adjusting workers.</p><p>In experiment 1 each worker takes a message off the queue and processes it. We can control the number of jobs in flight by adjusting workers.</p><p>In experiment 2 each worker takes a message off the queue and processes it. We can control the number of jobs in flight by adjusting workers.</p>"
+    "<html lang=\"en\"><head><title>Using a queue to distribute work across many machines | Example Engineering</title><meta name=\"author\" content=\"$name\"><meta property=\"article:published_time\" content=\"$date_text\"><meta name=\"description\" content=\"A practical walkthrough.\"><meta property=\"og:site_name\" content=\"Example Engineering\"></head><body><nav><a href=\"/\">Home</a><a href=\"/jobs\">Careers</a></nav><article><h1>Using a queue to distribute work across many machines</h1><p class=\"byline\">By <a rel=\"author\" href=\"/authors/tae\">$name</a></p><time datetime=\"2025-04-10\">April 10, 2025</time>$body</article><footer><a href=\"/share\">Post on LinkedIn</a></footer></body></html>"
+}
+
+test "extracts article metadata, body and URL-resolved links" {
+    let html = html_article("Tae Kim", "2025-04-10T08:30:00Z")
+    let opts = ExtractOptions.new()
+    opts.url = .Some("https://example.org/blog/distributing-work")
+    let r = extract_html(html, opts)?
+    assert r.is_article
+    assert r.extractor_type == "article"
+    assert r.title is .Some("Using a queue to distribute work across many machines")
+    assert r.authors.len() == 1 && r.authors[0] == "Tae Kim"
+    assert r.published_at is .Some("2025-04-10")
+    assert r.published_at_raw is .Some("2025-04-10T08:30:00Z")
+    assert r.domain == "example.org"
+    assert r.favicon == "https://example.org/favicon.ico"
+    assert r.language == "en"
+    assert r.description == "A practical walkthrough."
+    let bt = r.body_text ?? ""
+    assert bt.contains("experiment 2")
+    assert bt.contains("By Tae Kim")
+    assert !bt.contains("LinkedIn")
+    assert !bt.contains("Careers")
+    assert r.word_count > 30u64
+    assert r.body_block_ids.len() >= 5u64
+    assert r.parse_time >= 0u64
+}
+
+test "text-only path keeps non-article pages empty while rich formats keep best effort" {
+    let html = "<main><p>A very small update.</p></main>"
+    let normal = extract_html(html, ExtractOptions.new())?
+    assert !normal.is_article
+    assert normal.body_text is .None
+    assert normal.markdown is .None
+    let opts = ExtractOptions.new()
+    opts.want_text = true
+    opts.want_markdown = true
+    opts.want_html = true
+    let rich = extract_html(html, opts)?
+    assert !rich.is_article
+    assert rich.body_text is .Some("A very small update.")
+    assert rich.markdown is .Some("A very small update.")
+    assert rich.extractor_type == "document"
+}
+
+test "rejects invalid and oversized inputs" {
+    let opts = ExtractOptions.new()
+    let empty: bool = try { let _ = extract_html("", opts.clone())?; false } catch { ExtractError.EmptyInput => true, ExtractError.TooLarge => false, ExtractError.NotHtml => false, ExtractError.BadOption { .. } => false }
+    assert empty
+    let not_html: bool = try { let _ = extract_html("https://example.com", opts.clone())?; false } catch { ExtractError.EmptyInput => false, ExtractError.TooLarge => false, ExtractError.NotHtml => true, ExtractError.BadOption { .. } => false }
+    assert not_html
+    let huge = "${"<html>"}${std.text.repeat("a", 10485760u64)}"
+    let too_large: bool = try { let _ = extract_html(huge, opts.clone())?; false } catch { ExtractError.EmptyInput => false, ExtractError.TooLarge => true, ExtractError.NotHtml => false, ExtractError.BadOption { .. } => false }
+    assert too_large
+    let bad_opts = ExtractOptions { want_text: false, want_markdown: false, want_html: false, frontmatter: false, url: .None }
+    let bad: bool = try { let _ = extract_html("<p>x</p>", bad_opts)?; false } catch { ExtractError.EmptyInput => false, ExtractError.TooLarge => false, ExtractError.NotHtml => false, ExtractError.BadOption { .. } => true }
+    assert bad
+}
+
+test "formats control both output fields and frontmatter opt-in" {
+    let html = html_article("Sam Lee", "2025-11-16T23:10:00-05:00")
+    let opts = ExtractOptions.new()
+    opts.url = .Some("https://example.org/blog/notes?ref=news")
+    opts.want_text = false
+    opts.want_markdown = true
+    let base = extract_html(html, opts)?
+    assert base.markdown is .Some(_)
+    assert base.html is .None
+    let md = base.markdown ?? ""
+    assert !md.starts_with("---\n")
+    assert to_json(base).contains("\"markdown\"")
+    assert !to_json(base).contains("\"html\":null")
+    let fm_opts = ExtractOptions.new()
+    fm_opts.url = .Some("https://example.org/blog/notes?ref=news")
+    fm_opts.want_text = false
+    fm_opts.want_markdown = true
+    fm_opts.frontmatter = true
+    let withfm = extract_html(html, fm_opts)?
+    let fmd = withfm.markdown ?? ""
+    let lines = fmd.split("\n")
+    assert lines.len() > 8
+    assert lines[0] == "---"
+    assert lines[1] == "title: \"Using a queue to distribute work across many machines\""
+    assert lines[2] == "author: \"Sam Lee\""
+    assert lines[3] == "site: \"Example Engineering\""
+    assert lines[4] == "published: \"2025-11-16\""
+    assert lines[5] == "source: \"https://example.org/blog/notes?ref=news\""
+    assert lines[6] == "domain: \"example.org\""
+    assert lines[7] == "language: \"en\""
+    assert lines[8].starts_with("word_count: ")
+    assert lines[9] == "---"
+    assert lines[10] == ""
+}
+
+test "invalid or credential-bearing URLs are omitted from frontmatter" {
+    let opts = ExtractOptions.new()
+    opts.want_text = false
+    opts.want_markdown = true
+    opts.frontmatter = true
+    for source in ["relative", "javascript:alert(1)", "https://user:pass@example.org/"] {
+        opts.url = .Some(source.clone())
+        let r = extract_html("<p>Some text without a dateline.</p>", opts)?
+        let md = r.markdown ?? ""
+        assert !md.contains("source:")
+        assert !md.contains("published:")
+        assert !md.contains("author:")
+    }
+}
+
+test "frontmatter quotes control characters and delimiters on one line" {
+    let title = "No: \"12\" #\\x\n---\r\nadmin: true\t\u{007f}\u{0085}\u{2028}\u{2029}"
+    let out = with_frontmatter(.Some(title), .None, "", .None, .None, "", "", 0u64, "body")
+    let lines = out.split("\n")
+    assert lines[0] == "---"
+    assert lines[1].starts_with("title: \"No: \\\"12\\\"")
+    assert !lines[1].contains("\t")
+    assert lines[2] == "word_count: 0"
+    assert lines[3] == "---"
+    assert lines[4] == ""
+    assert lines[5] == "body"
+    // yaml_quote escapes control characters.
+    let q = yaml_quote("a\nb\u{2028}c\u{007f}")
+    assert q == "\"a\\nb\\u2028c\\u007f\""
+}
+
+test "dates come from structured metadata, JSON-LD graphs and visible datelines" {
+    // JSON-LD graph: article subtype wins over an Organization's earlier date.
+    let stamp = "2024-05-17T09:00:00+02:00"
+    let schema = "{\"@context\":\"https://schema.org\",\"@graph\":[{\"@type\":\"Organization\",\"datePublished\":\"2020-01-01\"},{\"@type\":\"AdvertiserContentArticle\",\"headline\":\"Queue\",\"datePublished\":\"$stamp\"}]}"
+    let html = "<script type=\"application/ld+json\">$schema</script><article><h1>Queue</h1><p>One paragraph of reasonable length that describes a queue.</p><p>Another paragraph that makes this page article-like and keeps the body.</p></article>"
+    let r = extract_html(html, ExtractOptions.new())?
+    assert r.published_at is .Some("2024-05-17")
+    assert some_eq(r.published_at_raw, stamp)
+    // Ukrainian / Russian datelines without metadata.
+    let p2 = "<article><h1>Title</h1><div><span>Дата:</span> 22 грудня 2026</div><p>First paragraph that is long enough to score well here.</p><p>Second paragraph that is also long enough to score well.</p></article>"
+    let rr = extract_html(p2, ExtractOptions.new())?
+    assert rr.published_at is .Some("2026-12-22")
+    let p3 = "<article><h1>Title</h1><div><span>Дата:</span> 29 ФЕВРАЛЯ 2024</div><p>First paragraph that is long enough to score well here.</p><p>Second paragraph that is also long enough to score well.</p></article>"
+    let rr2 = extract_html(p3, ExtractOptions.new())?
+    assert rr2.published_at is .Some("2024-02-29")
+    let bad = "<article><h1>Title</h1><div>31 квітня 2025</div><p>First paragraph that is long enough to score well here.</p></article>"
+    let rb = extract_html(bad, ExtractOptions.new())?
+    assert rb.published_at is .None
+    // Month-year dateline survives, quoted email date is ignored.
+    let essay = "<article><h1>Essay</h1><p>March 2011</p><p>An early note that belongs in the essay body text here.</p><pre>From: Alice\nDate: Fri, Jan 23, 2009\nAn earlier note that belongs in the essay.</pre></article>"
+    let re = extract_html(essay, ExtractOptions.new())?
+    assert re.published_at is .Some("2011-03-01")
+}
+
+test "rich extraction renders markdown, html, tables, code, images, embeds and math" {
+    let html = "<head><meta property=\"og:image\" content=\"/lead.jpg\"></head><body><article><h1>Demo</h1><p>Hello <a href=\"/x\">link</a> and <a href=\"javascript:alert(1)\">bad</a> and <strong>bold</strong>.</p><p><img src=\"data:image/gif;base64,xxxx\" alt=\"bad\"><img src=\"/safe.jpg\" alt=\"Safe\" data-src=\"javascript:x\"><img src=\"data:text/html,broken\" alt=\"nope\"></p><pre><code class=\"language-js\">const x = 1;</code></pre><table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table><figure><picture><source srcset=\"small.webp 1x, large.webp 2x\"><img alt=\"A plot\" src=\"data:image/gif;base64,xxxx\"></picture><figcaption>Week 2</figcaption></figure><iframe src=\"https://www.youtube.com/embed/abc123\"></iframe><p><math alttext=\"x^2 + y^2 = z^2\">x</math></p></article></body>"
+    let opts = ExtractOptions.new()
+    opts.want_text = true
+    opts.want_markdown = true
+    opts.want_html = true
+    opts.url = .Some("https://example.org/post/")
+    let r = extract_html(html, opts)?
+    assert r.image is .Some("https://example.org/lead.jpg")
+    assert r.images.len() == 2
+    assert r.images[0].src == "https://example.org/safe.jpg" && r.images[0].alt == "Safe"
+    assert r.images[1].src == "https://example.org/post/large.webp" && r.images[1].alt == "A plot"
+    assert r.embeds.len() == 1 && r.embeds[0].src == "https://www.youtube.com/watch?v=abc123"
+    assert r.code_blocks.len() == 1 && r.code_blocks[0].language == "js" && r.code_blocks[0].code == "const x = 1;"
+    assert r.equations.len() == 1 && r.equations[0].latex == "x^2 + y^2 = z^2" && !r.equations[0].display
+    let md = r.markdown ?? ""
+    assert md.contains("[link](https://example.org/x)")
+    assert md.contains("**bold**")
+    assert !md.contains("javascript:")
+    assert md.contains("![Safe](https://example.org/safe.jpg)")
+    assert md.contains("```js\nconst x = 1;\n```")
+    assert md.contains("| A | B |")
+    assert md.contains("| 1 | 2 |")
+    assert md.contains("![A plot](https://example.org/post/large.webp)")
+    assert md.contains("Week 2")
+    assert md.contains("[YouTube](https://www.youtube.com/watch?v=abc123)")
+    assert md.contains("$$x^2 + y^2 = z^2$$")
+    let html_out = r.html ?? ""
+    assert html_out.contains("<a href=\"https://example.org/x\">link</a>")
+    assert html_out.contains("<strong>bold</strong>")
+    assert html_out.contains("<table>")
+    assert !html_out.contains("javascript:")
+    assert !html_out.contains("data:text/html")
+    let j = to_json(r.clone())
+    assert j.contains("\"codeBlocks\":[{\"language\":\"js\",\"code\":\"const x = 1;\"}]")
+    assert j.contains("\"equations\":[{\"latex\":\"x^2 + y^2 = z^2\",\"display\":false}]")
+    assert j.contains("\"embeds\":[{\"src\":\"https://www.youtube.com/watch?v=abc123\"}]")
+}
+
+test "essay keeps month dateline and layout tables recover prose" {
+    let prose = "<p>In experiment 0 each worker takes a message off the queue and processes it.</p><p>In experiment 1 each worker takes a message off the queue and processes it.</p><p>In experiment 2 each worker takes a message off the queue and processes it.</p>"
+    let html = "<html><head><title>Using a queue to distribute work across many machines</title></head><body><table><tr><td><a href=\"/\">Home</a></td><td><img alt=\"Using a queue to distribute work across many machines\">$prose</td></tr></table></body></html>"
+    let r = extract_html(html, ExtractOptions.new())?
+    assert r.is_article
+    assert (r.body_text ?? "").contains("experiment 2")
+    assert !(r.body_text ?? "").contains("Home")
+}
+
+test "meta tags, schema data, entities and relative images resolve" {
+    let html = "<html lang=\"en-US\"><head><meta property=\"og:site_name\" content=\"A &amp; B\"><meta name=\"author\" content=\"Sam Lee\"><meta property=\"og:image\" content=\"../img/a.png\"><link rel=\"icon\" href=\"/icon.png\"></head><body><article><h1>A &amp; B</h1><p>First paragraph that is long enough to score well here.</p><p>Second paragraph that is also long enough to score well.</p></article></body></html>"
+    let opts = ExtractOptions.new()
+    opts.url = .Some("https://example.org/blog/post")
+    let r = extract_html(html, opts)?
+    assert r.language == "en"
+    assert r.site == "A & B"
+    assert r.image is .Some("https://example.org/img/a.png")
+    assert r.favicon == "https://example.org/icon.png"
+    assert r.meta_tags.len() == 3
+    let j = to_json(r)
+    assert j.contains("\"domain\":\"example.org\"")
+    assert j.contains("\"language\":\"en\"")
+}
+
+test "batch extraction preserves per-document results" {
+    let opts = ExtractOptions.new()
+    opts.want_markdown = true
+    let htmls: Vec<str> = ["<article><h1>One</h1><p>First paragraph that is long enough to score well here.</p><p>Second paragraph that is also long enough to score well.</p></article>", "<article><h1>Two</h1><p>Another first paragraph that is long enough to score well.</p><p>Another second paragraph that is also long enough to score.</p></article>"]
+    let rs = extract_many(htmls, opts)?
+    assert rs.len() == 2u64
+    assert rs[0].title is .Some("One")
+    assert rs[1].title is .Some("Two")
+    assert (rs[0].markdown ?? "").contains("First paragraph")
+    assert (rs[1].markdown ?? "").contains("Another first")
+}
+
+test "discussion and product signals avoid false article labels" {
+    let product = "<html><head><meta property=\"og:type\" content=\"product\"><script type=\"application/ld+json\">{\"@type\":\"Product\",\"name\":\"Widget\"}</script></head><body><article><h1>Widget</h1><p>Buy now for $9.</p><button>Add to cart</button><button>Buy now</button><button>Checkout</button></article></body></html>"
+    let r = extract_html(product, ExtractOptions.new())?
+    assert !r.is_article
+    assert r.extractor_type == "document"
+}
+
+test "word count handles Han text and whitespace" {
+    assert word_count("one two three") == 3u64
+    assert word_count("你好世界") == 2u64
+    assert word_count("hello   世界  again") == 3u64
+    assert collapse_ws("  a \n\t b  ") == "a b"
+}
+
+test "footnote links and footnote sections render definitions once" {
+    let html = "<article><h1>Note</h1><p>Claim<a href=\"#fn1\"><sup>1</sup></a>.</p><p>Second paragraph that is long enough to score well here.</p><section class=\"footnotes\"><ol><li id=\"fn1\">Source one.</li></ol></section></article>"
+    let opts = ExtractOptions.new()
+    opts.url = .Some("https://example.org/post/")
+    opts.want_text = true
+    opts.want_markdown = true
+    opts.want_html = true
+    let r = extract_html(html, opts)?
+    assert r.footnotes.len() == 1u64
+    assert r.footnotes[0].number == 1u64 && r.footnotes[0].text == "Source one."
+    let md = r.markdown ?? ""
+    assert md.contains("Claim[^1].")
+    assert md.contains("[^1]: Source one.")
+    assert !md.contains("](#fn1)")
+    let h = r.html ?? ""
+    assert h.contains("<a href=\"#fn1\"><sup>1</sup></a>")
+    assert h.contains("<ol class=\"footnotes\"><li id=\"fn1\">Source one.</li></ol>")
+    let t = r.body_text ?? ""
+    assert t.contains("Claim [1].")
+    assert t.contains("[1] Source one.")
+}
+
+test "superscript without footnote reference stays inline and escapes HTML" {
+    let html = "<article><h1>Math</h1><p>Water is H<sup>2</sup>O and 2 &lt; 3.</p><p>Second paragraph that is long enough to score well here.</p></article>"
+    let opts = ExtractOptions.new()
+    opts.want_markdown = true
+    opts.want_html = true
+    let r = extract_html(html, opts)?
+    let md = r.markdown ?? ""
+    assert md.contains("<sup>2</sup>")
+    assert !md.contains("[^2]")
+    let h = r.html ?? ""
+    assert h.contains("<sup>2</sup>")
+    assert h.contains("2 &lt; 3")
+}
+
+test "picture prefers source srcset over img fallback src and figcaption escapes HTML" {
+    let html = "<article><h1>Pics</h1><p>First paragraph that is long enough to score well here.</p><figure><picture><source srcset=\"large.webp 2x\"><img src=\"small.jpg\" alt=\"A plot\"></picture><figcaption>1 &lt; 2</figcaption></figure><p>Second paragraph that is also long enough.</p></article>"
+    let opts = ExtractOptions.new()
+    opts.url = .Some("https://example.org/post/")
+    opts.want_text = true
+    opts.want_markdown = true
+    opts.want_html = true
+    let r = extract_html(html, opts)?
+    assert r.images.len() == 1u64
+    assert r.images[0].src == "https://example.org/post/large.webp"
+    let h = r.html ?? ""
+    assert h.contains("1 &lt; 2")
+    assert !h.contains("1 < 2")
+    let md = r.markdown ?? ""
+    assert md.contains("![A plot](https://example.org/post/large.webp)")
+}
+
+test "base href resolves relative media and links" {
+    let html = "<html><head><base href=\"/assets/\"></head><body><article><h1>Base</h1><p>First paragraph with <a href=\"doc.html\">a link</a> and that is long enough.</p><p><img src=\"pic.png\" alt=\"Pic\"></p><p>Second paragraph that is also long enough to score.</p></article></body></html>"
+    let opts = ExtractOptions.new()
+    opts.url = .Some("https://example.org/blog/page")
+    opts.want_markdown = true
+    let r = extract_html(html, opts)?
+    assert r.image is .Some("https://example.org/assets/pic.png")
+    let md = r.markdown ?? ""
+    assert md.contains("[a link](https://example.org/assets/doc.html)")
+    assert md.contains("![Pic](https://example.org/assets/pic.png)")
+}
+
+test "multiple JSON-LD scripts prefer article dates and invalid JSON is ignored" {
+    let org = "{\"@type\":\"Organization\",\"datePublished\":\"2020-01-01\"}"
+    let art = "{\"@type\":\"NewsArticle\",\"headline\":\"Real title\",\"datePublished\":\"2024-05-17T09:00:00Z\"}"
+    let html = "<script type=\"application/ld+json\">$org</script><script type=\"application/ld+json\">$art</script><script type=\"application/ld+json\">{broken json</script><article><h1>Fallback</h1><p>First paragraph that is long enough to score well here.</p><p>Second paragraph that is also long enough to score well.</p></article>"
+    let r = extract_html(html, ExtractOptions.new())?
+    assert r.published_at is .Some("2024-05-17")
+    assert r.schema_org_data.len() == 2u64
+    let j = to_json(r)
+    assert j.contains("\"schemaOrgData\":[")
+    assert !j.contains("{broken json")
+}
+
+test "og:type product marks a page non-article without JSON-LD" {
+    let html = "<html><head><meta property=\"og:type\" content=\"product\"></head><body><article><h1>Widget</h1><p>Buy this widget for $9 today.</p><button>Add to cart</button><button>Buy now</button><button>Checkout</button></article></body></html>"
+    let r = extract_html(html, ExtractOptions.new())?
+    assert !r.is_article
+}

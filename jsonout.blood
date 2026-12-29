@@ -1,0 +1,205 @@
+namespace webxtract
+
+fn json_opt(v: Option<str>) -> str {
+    match v {
+        .Some(s) => json_quote(s),
+        .None => "null",
+    }
+}
+
+fn json_str_array(xs: Vec<str>) -> str {
+    let out: str = "["
+    let i: u64 = 0u64
+    let n: u64 = xs.len()
+    while i < n {
+        if i > 0u64 { std.text.push(mut out, ",") }
+        std.text.push(mut out, json_quote(xs[i]))
+        i += 1u64
+    }
+    std.text.push_byte(mut out, ']')
+    out
+}
+
+fn json_num_array(xs: Vec<u64>) -> str {
+    let out: str = "["
+    let i: u64 = 0u64
+    let n: u64 = xs.len()
+    while i < n {
+        if i > 0u64 { std.text.push(mut out, ",") }
+        std.text.push(mut out, "${xs[i]}")
+        i += 1u64
+    }
+    std.text.push_byte(mut out, ']')
+    out
+}
+
+fn json_f64_array(xs: Vec<f64>) -> str {
+    let out: str = "["
+    let i: u64 = 0u64
+    let n: u64 = xs.len()
+    while i < n {
+        if i > 0u64 { std.text.push(mut out, ",") }
+        std.text.push(mut out, "${xs[i]}")
+        i += 1u64
+    }
+    std.text.push_byte(mut out, ']')
+    out
+}
+
+fn json_raw_array(xs: Vec<str>) -> str {
+    let out: str = "["
+    let i: u64 = 0u64
+    let n: u64 = xs.len()
+    while i < n {
+        if i > 0u64 { std.text.push(mut out, ",") }
+        let raw: str = xs[i]
+        let t: str = raw.trim()
+        if t.len() > 0u64 && (t.byte(0u64) == '{' || t.byte(0u64) == '[') {
+            std.text.push(mut out, t)
+        } else {
+            std.text.push(mut out, json_quote(raw))
+        }
+        i += 1u64
+    }
+    std.text.push_byte(mut out, ']')
+    out
+}
+
+fn json_images(xs: Vec<ImageItem>) -> str {
+    let out: str = "["
+    let i: u64 = 0u64
+    let n: u64 = xs.len()
+    while i < n {
+        if i > 0u64 { std.text.push(mut out, ",") }
+        std.text.push(mut out, "{\"src\":${json_quote(xs[i].src)},\"alt\":${json_quote(xs[i].alt)}}")
+        i += 1u64
+    }
+    std.text.push_byte(mut out, ']')
+    out
+}
+
+fn json_embeds(xs: Vec<EmbedItem>) -> str {
+    let out: str = "["
+    let i: u64 = 0u64
+    let n: u64 = xs.len()
+    while i < n {
+        if i > 0u64 { std.text.push(mut out, ",") }
+        std.text.push(mut out, "{\"src\":${json_quote(xs[i].src)}}")
+        i += 1u64
+    }
+    std.text.push_byte(mut out, ']')
+    out
+}
+
+fn json_equations(xs: Vec<EquationItem>) -> str {
+    let out: str = "["
+    let i: u64 = 0u64
+    let n: u64 = xs.len()
+    while i < n {
+        if i > 0u64 { std.text.push(mut out, ",") }
+        let d: str = if xs[i].display { "true" } else { "false" }
+        std.text.push(mut out, "{\"latex\":${json_quote(xs[i].latex)},\"display\":$d}")
+        i += 1u64
+    }
+    std.text.push_byte(mut out, ']')
+    out
+}
+
+fn json_code_blocks(xs: Vec<CodeBlock>) -> str {
+    let out: str = "["
+    let i: u64 = 0u64
+    let n: u64 = xs.len()
+    while i < n {
+        if i > 0u64 { std.text.push(mut out, ",") }
+        std.text.push(mut out, "{\"language\":${json_quote(xs[i].language)},\"code\":${json_quote(xs[i].code)}}")
+        i += 1u64
+    }
+    std.text.push_byte(mut out, ']')
+    out
+}
+
+fn json_footnotes(xs: Vec<FootnoteItem>) -> str {
+    let out: str = "["
+    let i: u64 = 0u64
+    let n: u64 = xs.len()
+    while i < n {
+        if i > 0u64 { std.text.push(mut out, ",") }
+        std.text.push(mut out, "{\"number\":${xs[i].number},\"text\":${json_quote(xs[i].text)},\"markdown\":${json_quote(xs[i].markdown)}}")
+        i += 1u64
+    }
+    std.text.push_byte(mut out, ']')
+    out
+}
+
+/// Serialize an extraction result as a compact JSON document.
+pub fn to_json(res: ExtractionResult) -> str {
+    let out: str = "{"
+    std.text.push(mut out, "\"modelVersion\":${json_quote(res.model_version)}")
+    std.text.push(mut out, ",\"isArticle\":${if res.is_article { "true" } else { "false" }}")
+    std.text.push(mut out, ",\"isArticleConfidence\":${res.is_article_confidence}")
+    std.text.push(mut out, ",\"title\":${json_opt(res.title)}")
+    std.text.push(mut out, ",\"titleConfidence\":${res.title_confidence}")
+    std.text.push(mut out, ",\"publishedAt\":${json_opt(res.published_at)}")
+    std.text.push(mut out, ",\"publishedAtRaw\":${json_opt(res.published_at_raw)}")
+    std.text.push(mut out, ",\"publishedAtConfidence\":${res.published_at_confidence}")
+    std.text.push(mut out, ",\"authors\":${json_str_array(res.authors)}")
+    std.text.push(mut out, ",\"authorConfidences\":${json_f64_array(res.author_confidences)}")
+    std.text.push(mut out, ",\"authorPresence\":${res.author_presence}")
+    std.text.push(mut out, ",\"bylineConfidence\":${res.byline_confidence}")
+    std.text.push(mut out, ",\"bodyBlockIds\":${json_num_array(res.body_block_ids)}")
+    if res.want_text {
+        std.text.push(mut out, ",\"bodyText\":${json_opt(res.body_text)}")
+    }
+    std.text.push(mut out, ",\"bodyConfidence\":${res.body_confidence}")
+    std.text.push(mut out, ",\"description\":${json_quote(res.description)}")
+    std.text.push(mut out, ",\"domain\":${json_quote(res.domain)}")
+    std.text.push(mut out, ",\"favicon\":${json_quote(res.favicon)}")
+    std.text.push(mut out, ",\"language\":${json_quote(res.language)}")
+    std.text.push(mut out, ",\"published\":${json_opt(res.published)}")
+    std.text.push(mut out, ",\"author\":${json_opt(res.author)}")
+    std.text.push(mut out, ",\"site\":${json_quote(res.site)}")
+    std.text.push(mut out, ",\"schemaOrgData\":${json_raw_array(res.schema_org_data)}")
+    std.text.push(mut out, ",\"metaTags\":${json_raw_array(res.meta_tags)}")
+    std.text.push(mut out, ",\"image\":${json_opt(res.image)}")
+    std.text.push(mut out, ",\"wordCount\":${res.word_count}")
+    std.text.push(mut out, ",\"extractorType\":${json_quote(res.extractor_type)}")
+    std.text.push(mut out, ",\"images\":${json_images(res.images)}")
+    std.text.push(mut out, ",\"embeds\":${json_embeds(res.embeds)}")
+    std.text.push(mut out, ",\"charts\":${json_str_array(res.charts)}")
+    std.text.push(mut out, ",\"equations\":${json_equations(res.equations)}")
+    std.text.push(mut out, ",\"codeBlocks\":${json_code_blocks(res.code_blocks)}")
+    std.text.push(mut out, ",\"footnotes\":${json_footnotes(res.footnotes)}")
+    if res.want_html {
+        std.text.push(mut out, ",\"html\":${json_opt(res.html)}")
+    }
+    if res.want_markdown {
+        std.text.push(mut out, ",\"markdown\":${json_opt(res.markdown)}")
+    }
+    std.text.push(mut out, ",\"parseTime\":${res.parse_time}")
+    std.text.push_byte(mut out, '}')
+    out
+}
+
+/// JSON document for one batch item result (omits modelVersion like webxtract's `extractMany`).
+pub fn to_item_json(res: ExtractionResult) -> str {
+    let full: str = to_json(res)
+    let at_opt: Option<u64> = try {
+        let pos: u64 = full.find("\"modelVersion\":")?
+        Option.Some(pos)
+    } catch { std.NotFound { .. } => .None }
+    match at_opt {
+        .Some(at) => {
+            let end: u64 = at + 15u64
+            let n: u64 = full.len()
+            while end < n && full.byte(end) != ',' { end += 1u64 }
+            if end < n && full.byte(end) == ',' { end += 1u64 }
+            let av: view str = full[0..at]
+            let bv: view str = full[end..n]
+            let a_owned: str = av.to_owned()
+            let b_owned: str = bv.to_owned()
+            return "${a_owned}${b_owned}"
+        },
+        .None => full,
+    }
+}
+

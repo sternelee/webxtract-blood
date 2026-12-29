@@ -1,0 +1,100 @@
+namespace webxtract
+
+/// Quote a string as a single-line YAML scalar by JSON-quoting it and escaping
+/// control characters (including C1, U+2028/U+2029, and non-characters).
+pub fn yaml_quote(s: str) -> str {
+    let out: str = "\""
+    let n: u64 = s.len()
+    let i: u64 = 0
+    while i < n {
+        let b: u8 = s.byte(i)
+        if b == '"' { std.text.push(mut out, "\\\""); i += 1 }
+        else if b == '\\' { std.text.push(mut out, "\\\\"); i += 1 }
+        else if b == '\n' { std.text.push(mut out, "\\n"); i += 1 }
+        else if b == '\r' { std.text.push(mut out, "\\r"); i += 1 }
+        else if b == '\t' { std.text.push(mut out, "\\t"); i += 1 }
+        else if b < 0x20u8 || b == 0x7Fu8 {
+            push_u_escape(mut out, b.to_u32())
+            i += 1
+        } else if b == 0xC2u8 && i + 1 < n && s.byte(i + 1) >= 0x80u8 && s.byte(i + 1) <= 0x9Fu8 {
+            push_u_escape(mut out, s.byte(i + 1).to_u32())
+            i += 2
+        } else if b == 0xE2u8 && i + 2 < n && s.byte(i + 1) == 0x80u8 && (s.byte(i + 2) == 0xA8u8 || s.byte(i + 2) == 0xA9u8) {
+            let cp: u32 = if s.byte(i + 2) == 0xA8u8 { 0x2028u32 } else { 0x2029u32 }
+            push_u_escape(mut out, cp)
+            i += 3
+        } else if b == 0xEFu8 && i + 2 < n && s.byte(i + 1) == 0xBFu8 && (s.byte(i + 2) == 0xBEu8 || s.byte(i + 2) == 0xBFu8) {
+            let cp: u32 = if s.byte(i + 2) == 0xBEu8 { 0xFFFEu32 } else { 0xFFFFu32 }
+            push_u_escape(mut out, cp)
+            i += 3
+        } else {
+            if b < 128u8 {
+                std.text.push_byte(mut out, b)
+                i += 1
+            } else {
+                let step: u64 = utf8_step(s, i)
+                let v: view str = s[i..i + step]
+                std.text.push(mut out, v)
+                i += step
+            }
+        }
+    }
+    std.text.push_byte(mut out, '"')
+    out
+}
+
+fn push_u_escape(mut out: str, cp: u32) {
+    std.text.push(mut out, "\\u")
+    push_hex4(mut out, cp >> 12u32)
+    push_hex4(mut out, (cp >> 8u32) & 0xFu32)
+    push_hex4(mut out, (cp >> 4u32) & 0xFu32)
+    push_hex4(mut out, cp & 0xFu32)
+}
+
+fn push_hex4(mut out: str, v: u32) {
+    push_hex_nibble(mut out, v)
+}
+
+pub fn join_authors(authors: Vec<str>) -> str {
+    std.text.join(authors, ", ")
+}
+
+/// Prepend a YAML frontmatter block to Markdown. Only known, non-empty keys emit.
+pub fn with_frontmatter(
+    title: Option<str>,
+    author: Option<str>,
+    site: str,
+    published: Option<str>,
+    url: Option<str>,
+    domain: str,
+    language: str,
+    word_count: u64,
+    markdown: str,
+) -> str {
+    let out: str = "---\n"
+    match title {
+        .Some(v) => { if v.len() > 0 { std.text.push(mut out, "title: ${yaml_quote(v)}\n") } },
+        .None => {},
+    }
+    match author {
+        .Some(v) => { if v.len() > 0 { std.text.push(mut out, "author: ${yaml_quote(v)}\n") } },
+        .None => {},
+    }
+    if site.len() > 0 { std.text.push(mut out, "site: ${yaml_quote(site)}\n") }
+    match published {
+        .Some(v) => { if v.len() > 0 { std.text.push(mut out, "published: ${yaml_quote(v)}\n") } },
+        .None => {},
+    }
+    match url {
+        .Some(u) => {
+            let valid: bool = match valid_http_url(u) { .Some(_) => true, .None => false }
+            if valid { std.text.push(mut out, "source: ${yaml_quote(u)}\n") }
+        },
+        .None => {},
+    }
+    if domain.len() > 0 { std.text.push(mut out, "domain: ${yaml_quote(domain)}\n") }
+    if language.len() > 0 { std.text.push(mut out, "language: ${yaml_quote(language)}\n") }
+    std.text.push(mut out, "word_count: ${word_count}\n---\n\n")
+    std.text.push(mut out, markdown)
+    out
+}

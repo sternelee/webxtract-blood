@@ -1,0 +1,250 @@
+namespace webxtract
+
+/// Typed failures of the extraction API.
+pub enum ExtractError {
+    EmptyInput,
+    TooLarge,
+    NotHtml,
+    BadOption { message: str },
+}
+
+/// Options accepted by `extract_html`.
+pub struct ExtractOptions {
+    pub want_text: bool,
+    pub want_markdown: bool,
+    pub want_html: bool,
+    pub frontmatter: bool,
+    pub url: Option<str>,
+}
+
+pub fn ExtractOptions.new() -> ExtractOptions {
+    ExtractOptions {
+        want_text: true,
+        want_markdown: false,
+        want_html: false,
+        frontmatter: false,
+        url: .None,
+    }
+}
+
+pub const MAX_INPUT_BYTES: u64 = 10u64 * 1024u64 * 1024u64
+
+/// Full extraction result (library + JSON output).
+pub struct ExtractionResult {
+    pub model_version: str,
+    pub is_article: bool,
+    pub is_article_confidence: f64,
+    pub title: Option<str>,
+    pub title_confidence: f64,
+    pub published_at: Option<str>,
+    pub published_at_raw: Option<str>,
+    pub published_at_confidence: f64,
+    pub authors: Vec<str>,
+    pub author_confidences: Vec<f64>,
+    pub author_presence: f64,
+    pub byline_confidence: f64,
+    pub body_block_ids: Vec<u64>,
+    pub body_text: Option<str>,
+    pub body_confidence: f64,
+    pub description: str,
+    pub domain: str,
+    pub favicon: str,
+    pub language: str,
+    pub published: Option<str>,
+    pub author: Option<str>,
+    pub site: str,
+    pub schema_org_data: Vec<str>,
+    pub meta_tags: Vec<str>,
+    pub image: Option<str>,
+    pub word_count: u64,
+    pub extractor_type: str,
+    pub images: Vec<ImageItem>,
+    pub embeds: Vec<EmbedItem>,
+    pub charts: Vec<str>,
+    pub equations: Vec<EquationItem>,
+    pub code_blocks: Vec<CodeBlock>,
+    pub footnotes: Vec<FootnoteItem>,
+    pub html: Option<str>,
+    pub markdown: Option<str>,
+    pub parse_time: u64,
+    pub want_text: bool,
+    pub want_markdown: bool,
+    pub want_html: bool,
+}
+
+/// Extract article metadata and body from raw HTML.
+pub fn extract_html(html: str, opts: ExtractOptions) -> ExtractionResult fails { ExtractError } {
+    if html.len() == 0u64 { fail ExtractError.EmptyInput }
+    if html.len() > MAX_INPUT_BYTES { fail ExtractError.TooLarge }
+    if !has_markup(html) { fail ExtractError.NotHtml }
+    if !opts.want_text && !opts.want_markdown && !opts.want_html {
+        fail ExtractError.BadOption { message: "Expected at least one of text, markdown or html" }
+    }
+    let started: u64 = std.perf.now_ns()
+    let d: Dom = parse_html(html)
+    let meta: MetaInfo = extract_metadata(d, opts.url)
+    let rich: bool = opts.want_markdown || opts.want_html
+    let choice: RootChoice = choose_body(d, meta, rich)
+    let base: Option<str> = if meta.base_url.len() > 0 {
+        .Some(meta.base_url.clone())
+    } else if meta.canonical.len() > 0 {
+        .Some(meta.canonical.clone())
+    } else {
+        opts.url.clone()
+    }
+    let body: BodyResult = if !rich && !choice.is_article {
+        empty_body()
+    } else if !rich {
+        render_text_only(d, choice.node, meta)
+    } else {
+        render_body(d, choice.node, meta, base, false)
+    }
+    body.is_article = choice.is_article
+    body.confidence = choice.confidence
+    let show_body: bool = rich || choice.is_article
+    let body_text: Option<str> = .None
+    let markdown: Option<str> = .None
+    let html_out: Option<str> = .None
+    let word_count_val: u64 = if show_body { body.word_count } else { 0u64 }
+    if show_body {
+        if opts.want_text && body.text.len() > 0 { body_text = .Some(body.text.clone()) }
+        if opts.want_markdown && body.markdown.len() > 0 {
+            markdown = .Some(body.markdown.clone())
+        }
+        if opts.want_html && body.html.len() > 0 {
+            html_out = .Some(body.html.clone())
+        }
+    }
+    let title: Option<str> = meta.title.clone()
+    let title_conf: f64 = match title {
+        .Some(t) => { if t.len() > 0 { 0.85 } else { 0.0 } },
+        .None => 0.0,
+    }
+    let published_conf: f64 = match meta.published_at { .Some(_) => 0.95, .None => 0.0 }
+    let author_confidences: Vec<f64> = Vec.new<f64>()
+    let ai: u64 = 0u64
+    while ai < meta.authors.len() {
+        author_confidences.push(0.95)
+        ai += 1u64
+    }
+    let author_presence: f64 = if meta.authors.len() > 0 { 1.0 } else { 0.0 }
+    let author_join: Option<str> = .None
+    if meta.authors.len() > 0 {
+        author_join = .Some(join_authors(meta.authors))
+    }
+    let site: str = meta.site.clone()
+    if site.len() == 0 {
+        if meta.authors.len() > 0 {
+            site = meta.authors[0].clone()
+        } else if meta.domain.len() > 0 {
+            site = meta.domain.clone()
+        }
+    }
+    // Lead image: og:image else first body image.
+    let lead_image: Option<str> = meta.image.clone()
+    if lead_image is .None && body.images.len() > 0 {
+        lead_image = .Some(body.images[0].src.clone())
+    }
+    // Frontmatter applies only to requested Markdown output.
+    match markdown {
+        .Some(md) => {
+            if opts.frontmatter {
+                markdown = .Some(with_frontmatter(
+                    title.clone(),
+                    author_join.clone(),
+                    site.clone(),
+                    meta.published_at.clone(),
+                    opts.url.clone(),
+                    meta.domain.clone(),
+                    meta.language.clone(),
+                    word_count_val,
+                    md,
+                ))
+            }
+        },
+        .None => {},
+    }
+    let block_ids: Vec<u64> = Vec.new<u64>()
+    let bi: u64 = 0u64
+    while bi < body.block_count {
+        block_ids.push(bi)
+        bi += 1u64
+    }
+    let extractor_type: str = if choice.is_article {
+        "article"
+    } else if choice.is_product {
+        "document"
+    } else {
+        "document"
+    }
+    let elapsed_ns: u64 = if std.perf.now_ns() >= started { std.perf.now_ns() - started } else { 0u64 }
+    ExtractionResult {
+        model_version: MODEL_VERSION,
+        is_article: choice.is_article,
+        is_article_confidence: choice.confidence,
+        title,
+        title_confidence: title_conf,
+        published_at: meta.published_at.clone(),
+        published_at_raw: meta.published_raw.clone(),
+        published_at_confidence: published_conf,
+        authors: meta.authors.clone(),
+        author_confidences,
+        author_presence,
+        byline_confidence: author_presence,
+        body_block_ids: block_ids,
+        body_text,
+        body_confidence: choice.confidence,
+        description: meta.description.clone(),
+        domain: meta.domain.clone(),
+        favicon: meta.favicon.clone(),
+        language: meta.language.clone(),
+        published: meta.published_at.clone(),
+        author: author_join,
+        site,
+        schema_org_data: meta.schema_scripts.clone(),
+        meta_tags: meta.meta_tags.clone(),
+        image: lead_image,
+        word_count: word_count_val,
+        extractor_type,
+        images: body.images,
+        embeds: body.embeds,
+        charts: Vec.new<str>(),
+        equations: body.equations,
+        code_blocks: body.code_blocks,
+        footnotes: body.footnotes,
+        html: html_out,
+        markdown,
+        parse_time: elapsed_ns / 1_000_000u64,
+        want_text: opts.want_text,
+        want_markdown: opts.want_markdown,
+        want_html: opts.want_html,
+    }
+}
+
+fn has_markup(s: str) -> bool {
+    let n: u64 = s.len()
+    let i: u64 = 0u64
+    while i < n {
+        if s.byte(i) == '<' {
+            if i + 1u64 < n {
+                let b: u8 = s.byte(i + 1u64)
+                if b == '/' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '!' || b == '?' {
+                    return true
+                }
+            }
+        }
+        i += 1u64
+    }
+    false
+}
+
+/// Extract each HTML document in order (the batch library API).
+pub fn extract_many(htmls: Vec<str>, opts: ExtractOptions) -> Vec<ExtractionResult> fails { ExtractError } {
+    let out: Vec<ExtractionResult> = Vec.new<ExtractionResult>()
+    let i: u64 = 0u64
+    while i < htmls.len() {
+        out.push(extract_html(htmls[i], opts)?)
+        i += 1u64
+    }
+    out
+}

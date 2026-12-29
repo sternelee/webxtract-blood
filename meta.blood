@@ -1,0 +1,1450 @@
+namespace webxtract
+
+pub const MODEL_VERSION: str = "webxtract-blood-0.1.0"
+
+pub struct DateMatch {
+    pub iso: str,
+    pub raw: str,
+}
+
+priv struct JsonDates {
+    priv preferred: Option<str>,
+    priv fallback: Option<str>,
+}
+
+/// Extracted page metadata.
+pub struct MetaInfo {
+    pub title: Option<str>,
+    pub authors: Vec<str>,
+    pub published_at: Option<str>,
+    pub published_raw: Option<str>,
+    pub date_prio: u64,
+    pub description: str,
+    pub site: str,
+    pub domain: str,
+    pub favicon: str,
+    pub language: str,
+    pub og_type: str,
+    pub image: Option<str>,
+    pub canonical: str,
+    pub base_url: str,
+    pub schema_scripts: Vec<str>,
+    pub meta_tags: Vec<str>,
+    pub json_ld_title: Option<str>,
+    pub json_ld_authors: Vec<str>,
+    pub json_ld_date: Option<str>,
+    pub json_ld_date_raw: Option<str>,
+    pub json_ld_date_article: bool,
+    pub json_ld_site: Option<str>,
+    pub json_ld_desc: Option<str>,
+}
+
+pub fn MetaInfo.new() -> MetaInfo {
+    MetaInfo {
+        title: .None,
+        authors: Vec.new<str>(),
+        published_at: .None,
+        published_raw: .None,
+        date_prio: 0u64,
+        description: "",
+        site: "",
+        domain: "",
+        favicon: "",
+        language: "",
+        og_type: "",
+        image: .None,
+        canonical: "",
+        base_url: "",
+        schema_scripts: Vec.new<str>(),
+        meta_tags: Vec.new<str>(),
+        json_ld_title: .None,
+        json_ld_authors: Vec.new<str>(),
+        json_ld_date: .None,
+        json_ld_date_raw: .None,
+        json_ld_date_article: false,
+        json_ld_site: .None,
+        json_ld_desc: .None,
+    }
+}
+
+/// Visible text with spaces between elements (safe for token scanning).
+fn text_spaced(d: Dom, node: u64) -> str {
+    let out: str = ""
+    collect_spaced(d, node, mut out)
+    collapse_ws(out)
+}
+
+priv fn collect_spaced(d: Dom, node: u64, mut out: str) {
+    if d.nodes[node].tag == "" {
+        std.text.push(mut out, d.nodes[node].text)
+        return
+    }
+    if is_nonvisible(d.nodes[node].tag) { return }
+    let count: u64 = d.nodes[node].children.len()
+    let k: u64 = 0
+    while k < count {
+        collect_spaced(d, d.nodes[node].children[k], mut out)
+        std.text.push_byte(mut out, ' ')
+        k += 1
+    }
+}
+
+priv fn within_node(d: Dom, node: u64, root: u64) -> bool {
+    if root == 0u64 { return true }
+    let cur: u64 = node
+    while cur > 1u64 {
+        let p: u64 = d.nodes[cur].parent
+        if p == root { return true }
+        cur = p
+    }
+    false
+}
+
+priv fn has_yearish(s: str) -> bool {
+    let n: u64 = s.len()
+    let run: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        let b: u8 = s.byte(i)
+        if b >= '0' && b <= '9' {
+            run += 1u64
+            if run >= 4u64 { return true }
+        } else {
+            run = 0u64
+        }
+        i += 1u64
+    }
+    false
+}
+
+/// Extract metadata from a parsed document and optional source URL.
+pub fn extract_metadata(d: Dom, url: Option<str>) -> MetaInfo {
+    let info: MetaInfo = MetaInfo.new()
+    // Domain / base URL first so relative links resolve.
+    match url {
+        .Some(u) => {
+            let parsed: Option<str> = valid_http_url(u)
+            match parsed {
+                .Some(href) => {
+                    info.canonical = href.clone()
+                    info.domain = domain_of(href)
+                },
+                .None => {},
+            }
+        },
+        .None => {},
+    }
+    let title_tag: str = ""
+    let base_href: str = ""
+    let h1_text: str = ""
+    let og_title: Option<str> = .None
+    let tw_title: Option<str> = .None
+    let og_site: str = ""
+    let time_dt: str = ""
+    let time_raw: str = ""
+    let icon_href: str = ""
+    let count: u64 = d.nodes.len()
+    let i: u64 = 1
+    while i < count {
+        let tag: str = d.nodes[i].tag
+        if tag == "meta" {
+            let prop: str = attr_of(d, i, "property")
+            let name: str = attr_of(d, i, "name")
+            let itemprop: str = attr_of(d, i, "itemprop")
+            let content: str = attr_of(d, i, "content")
+            let key: str = if prop.len() > 0 { prop } else if name.len() > 0 { name } else { itemprop }
+            let lo: str = std.text.ascii_lower_str(key)
+            if lo.len() > 0 && content.len() > 0 {
+                // Record the meta tag for output.
+                let mt: str = "{\"name\":"
+                std.text.push(mut mt, json_quote(key))
+                std.text.push(mut mt, ",\"content\":")
+                std.text.push(mut mt, json_quote(content))
+                std.text.push(mut mt, "}")
+                info.meta_tags.push(mt)
+            }
+            if lo == "og:title" || lo == "twitter:title" || lo == "og:title:title" {
+                if lo == "og:title" { og_title = .Some(collapse_ws(content)) }
+                else if tw_title is .None { tw_title = .Some(collapse_ws(content)) }
+            } else if lo == "og:site_name" || lo == "application-name" {
+                if og_site.len() == 0 { og_site = collapse_ws(content) }
+            } else if lo == "og:type" {
+                info.og_type = std.text.ascii_lower_str(content)
+            } else if lo == "author" || lo == "article:author" || lo == "twitter:creator" || lo == "parsely-author" {
+                if !content.starts_with("http") && !content.starts_with("/") {
+                    add_author(mut info, content, 3u64)
+                }
+            } else if lo == "article:published_time" || lo == "og:article:published_time" || lo == "datepublished" || lo == "date" || lo == "pubdate" || lo == "publish-date" || lo == "dc.date" || lo == "dc.date.issued" || lo == "article:published" || lo == "sailthru.date" || lo == "parsely-pub-date" {
+                offer_date(mut info, content, 3u64)
+            } else if lo == "article:modified_time" || lo == "og:updated_time" || lo == "datemodified" || lo == "last-modified" {
+                offer_date(mut info, content, 1u64)
+            } else if lo == "og:description" || lo == "description" || lo == "twitter:description" {
+                if info.description.len() == 0 { info.description = collapse_ws(content) }
+            } else if lo == "og:image" || lo == "twitter:image" || lo == "og:image:secure_url" {
+                if info.image is .None { info.image = .Some(content.clone()) }
+            } else if lo == "og:url" || lo == "twitter:url" {
+                if info.canonical.len() == 0 { info.canonical = content.clone() }
+            } else if lo == "content-language" || lo == "language" {
+                if info.language.len() == 0 { info.language = language_primary(content) }
+            }
+        } else if tag == "title" {
+            if title_tag.len() == 0 {
+                title_tag = collapse_ws(text_content(d, i))
+            }
+        } else if tag == "html" {
+            let lang: str = attr_of(d, i, "lang")
+            if info.language.len() == 0 && lang.len() > 0 {
+                info.language = language_primary(lang)
+            }
+        } else if tag == "link" {
+            let rel: str = std.text.ascii_lower_str(attr_of(d, i, "rel"))
+            if rel.contains("icon") && icon_href.len() == 0 {
+                icon_href = attr_of(d, i, "href")
+            } else if rel == "canonical" && info.canonical.len() == 0 {
+                info.canonical = attr_of(d, i, "href")
+            }
+        } else if tag == "base" {
+            let href: str = attr_of(d, i, "href")
+            if href.len() > 0u64 && base_href.len() == 0u64 { base_href = href }
+        } else if tag == "h1" {
+            if h1_text.len() == 0 {
+                h1_text = collapse_ws(text_content(d, i))
+            }
+        } else if tag == "time" {
+            let dt: str = attr_of(d, i, "datetime")
+            if dt.len() > 0 && time_dt.len() == 0 {
+                time_dt = dt
+                time_raw = collapse_ws(text_content(d, i))
+            }
+        } else if tag == "script" {
+            let typ: str = std.text.ascii_lower_str(attr_of(d, i, "type"))
+            if typ.contains("ld+json") {
+                let raw: str = text_content_raw(d, i)
+                if raw.len() > 2u64 {
+                    let valid: bool = try {
+                        let _doc: std.json.Doc = std.json.Doc.parse(raw)?
+                        true
+                    } catch { std.json.Bad { .. } => false }
+                    if valid {
+                        info.schema_scripts.push(raw.clone())
+                        ingest_json_ld(mut info, raw)
+                    }
+                }
+            }
+        } else if tag == "a" {
+            let rel: str = std.text.ascii_lower_str(attr_of(d, i, "rel"))
+            if rel == "author" || rel.contains("author") {
+                let t: str = collapse_ws(text_content(d, i))
+                if t.len() > 0 { add_author(mut info, t, 3u64) }
+            }
+        } else if tag == "p" || tag == "div" || tag == "span" || tag == "section" || tag == "header" || tag == "address" {
+            let cls: str = Dom.class_text(d, i)
+            let id: str = Dom.id_text(d, i)
+            if cls.len() > 0u64 || id.len() > 0u64 {
+                if contains_ci(cls, "byline") || contains_ci(id, "byline")
+                    || contains_ci(cls, "author") || contains_ci(id, "author")
+                    || contains_ci(cls, "writer") || contains_ci(id, "writer")
+                    || contains_ci(cls, "credit") || contains_ci(id, "credit") {
+                    let t: str = collapse_ws(text_content(d, i))
+                    if t.len() > 0 && t.len() < 120 {
+                        add_byline_authors(mut info, t, 2u64)
+                    }
+                }
+            }
+        }
+        i += 1
+    }
+    // JSON-LD fields were collected; merge with priorities.
+    match info.json_ld_date {
+        .Some(v) => offer_date_prio(mut info, v, info.json_ld_date_raw, 3u64),
+        .None => {},
+    }
+    if info.json_ld_title is .Some(v) {
+        if og_title is .None && tw_title is .None && h1_text.len() == 0 {
+            og_title = .Some(v.clone())
+        }
+    }
+    let jla: Vec<str> = info.json_ld_authors.clone()
+    for a in jla {
+        add_author(mut info, a, 3u64)
+    }
+    if info.description.len() == 0 {
+        match info.json_ld_desc {
+            .Some(v) => info.description = collapse_ws(v),
+            .None => {},
+        }
+    }
+    if info.site.len() == 0 && og_site.len() > 0 { info.site = og_site.clone() }
+    if info.site.len() == 0 {
+        match info.json_ld_site {
+            .Some(v) => info.site = collapse_ws(v),
+            .None => {},
+        }
+    }
+    // Title precedence: og/twitter, h1, <title> stripped, JSON-LD headline.
+    let chosen_title: Option<str> = .None
+    if og_title is .Some(t) {
+        if t.len() > 0 { chosen_title = .Some(t.clone()) }
+    }
+    if chosen_title is .None && tw_title is .Some(t) {
+        if t.len() > 0 { chosen_title = .Some(t.clone()) }
+    }
+    if chosen_title is .None && h1_text.len() > 0 { chosen_title = .Some(h1_text.clone()) }
+    if chosen_title is .None && title_tag.len() > 0 {
+        chosen_title = .Some(strip_site_name(title_tag, og_site, info.domain))
+    }
+    if chosen_title is .None {
+        match info.json_ld_title {
+            .Some(t) => { if t.len() > 0 { chosen_title = .Some(collapse_ws(t)) } },
+            .None => {},
+        }
+    }
+    info.title = chosen_title
+    // Time element fallback.
+    if time_dt.len() > 0 {
+        offer_date(mut info, time_dt, 2u64)
+    }
+    if info.published_at is .None && time_raw.len() > 0 {
+        offer_date(mut info, time_raw, 1u64)
+    }
+    // Visible dateline fallback: scan text nodes of article/main/body in order.
+    if info.published_at is .None {
+        let container: u64 = find_first(d, 0u64, "article")
+        if container == 0u64 { container = find_first(d, 0u64, "main") }
+        if container == 0u64 { container = find_first(d, 0u64, "body") }
+        if container == 0u64 { container = 0u64 }
+        let count2: u64 = d.nodes.len()
+        let ni: u64 = 1u64
+        while ni < count2 && info.published_at is .None {
+            if d.nodes[ni].tag == "" && within_node(d, ni, container) {
+                let txt: str = d.nodes[ni].text
+                if has_yearish(txt) {
+                    match scan_date(txt) {
+                        .Some(dm) => offer_date_match(mut info, dm, 1u64),
+                        .None => {},
+                    }
+                }
+            }
+            ni += 1u64
+        }
+    }
+    // Resolve <base href> against the source URL, then resolve relative URLs.
+    if base_href.len() > 0u64 {
+        match resolve_url(url, base_href) {
+            .Some(b) => info.base_url = b,
+            .None => {},
+        }
+    }
+    let base: Option<str> = if info.base_url.len() > 0u64 {
+        .Some(info.base_url.clone())
+    } else if info.canonical.len() > 0u64 {
+        .Some(info.canonical.clone())
+    } else {
+        url.clone()
+    }
+    if info.canonical.len() == 0 {
+        match url {
+            .Some(b) => info.canonical = b.clone(),
+            .None => {},
+        }
+    }
+    if info.image is .Some(img) {
+        match resolve_url(base, img) {
+            .Some(r) => info.image = .Some(r),
+            .None => info.image = .None,
+        }
+    }
+    if icon_href.len() > 0 {
+        match resolve_url(base, icon_href) {
+            .Some(r) => info.favicon = r,
+            .None => {},
+        }
+    }
+    if info.favicon.len() == 0 && info.domain.len() > 0 {
+        info.favicon = "https://${info.domain}/favicon.ico"
+    }
+    if info.canonical.len() > 0 && info.domain.len() == 0 {
+        info.domain = domain_of(info.canonical)
+    }
+    info
+}
+
+pub fn attr_of(d: Dom, node: u64, name: str) -> str {
+    for a in d.nodes[node].attrs {
+        if a.name == name { return a.value.clone() }
+    }
+    ""
+}
+
+/// Raw text of a node without hiding script/style (for JSON-LD).
+fn text_content_raw(d: Dom, node: u64) -> str {
+    let out: str = ""
+    collect_raw(d, node, mut out)
+    collapse_ws(out)
+}
+
+priv fn collect_raw(d: Dom, node: u64, mut out: str) {
+    if d.nodes[node].tag == "" {
+        std.text.push(mut out, d.nodes[node].text)
+        return
+    }
+    let count: u64 = d.nodes[node].children.len()
+    let k: u64 = 0
+    while k < count {
+        collect_raw(d, d.nodes[node].children[k], mut out)
+        k += 1
+    }
+}
+
+pub fn add_author(mut info: MetaInfo, raw: str, prio: u64) {
+    let parts: Vec<str> = split_authors(raw)
+    for p in parts {
+        let name: str = clean_author(p)
+        if valid_author(name) && !has_author(info, name) {
+            info.authors.push(name)
+        }
+    }
+}
+
+fn add_byline_authors(mut info: MetaInfo, raw: str, prio: u64) {
+    if prio >= 1u64 { add_author(mut info, raw, prio) }
+}
+
+pub fn clean_author(raw: str) -> str {
+    let s: str = collapse_ws(raw)
+    let prefixes: [str; 8] = ["written by ", "posted by ", "by ", "author: ", "author ", "words by ", "report by ", "text by "]
+    let changed: bool = true
+    while changed {
+        changed = false
+        let lo: str = std.text.ascii_lower_str(s)
+        for p in prefixes {
+            if lo.starts_with(p) {
+                let cut: u64 = p.len()
+                let v: view str = s[cut..s.len()]
+                s = v.to_owned()
+                changed = true
+                break
+            }
+        }
+    }
+    // Trim trailing punctuation and role annotations.
+    let end: u64 = s.len()
+    while end > 0 {
+        let b: u8 = s.byte(end - 1)
+        if b == ',' || b == '.' || b == ';' || b == ':' || b == '|' || b == '-' || is_ws(b) { end -= 1 } else { break }
+    }
+    let start: u64 = 0
+    while start < end && is_ws(s.byte(start)) { start += 1 }
+    let v2: view str = s[start..end]
+    v2.to_owned()
+}
+
+pub fn valid_author(s: str) -> bool {
+    if s.len() < 2 || s.len() > 80 { return false }
+    if s.starts_with("http") || s.starts_with("/") || s.contains("://") { return false }
+    if s.contains("<") || s.contains(">") { return false }
+    // Reject labels that are clearly not names.
+    let lo: str = std.text.ascii_lower_str(s)
+    if lo == "admin" || lo == "administrator" || lo == "editor" || lo == "staff" || lo == "unknown" || lo == "anonymous" {
+        return false
+    }
+    true
+}
+
+pub fn has_author(info: MetaInfo, name: str) -> bool {
+    for a in info.authors {
+        if std.text.eq_ignore_ascii_case(a, name) { return true }
+    }
+    false
+}
+
+pub fn split_authors(raw: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new<str>()
+    let t: str = collapse_ws(raw)
+    let separators: [str; 5] = [" and ", ";", "、", "，", " | "]
+    // Simple recursive split; comma handled only when it separates full names.
+    let rest: str = t
+    for sep in separators {
+        let parts: Vec<str> = rest.split(sep)
+        if parts.len() > 1 {
+            let first: bool = true
+            for p in parts {
+                if first { first = false }
+                let c: str = p.trim()
+                if c.len() > 0 { out.push(c) }
+            }
+            rest = ""
+        }
+    }
+    if rest.len() > 0 { out.push(rest) }
+    if out.len() == 1 {
+        // Try comma separation when both sides look like multi-word names.
+        let only: str = out[0].clone()
+        let commas: Vec<str> = only.split(",")
+        if commas.len() == 2 {
+            let a: str = commas[0].trim()
+            let b: str = commas[1].trim()
+            if a.split(" ").len() >= 2 && b.split(" ").len() >= 2 && a.len() < 50 && b.len() < 50 {
+                out.clear()
+                out.push(a)
+                out.push(b)
+            }
+        }
+    }
+    out
+}
+
+/// Offer a raw date string at `prio`; higher priority wins.
+pub fn offer_date(mut info: MetaInfo, raw: str, prio: u64) {
+    let t: str = collapse_ws(raw)
+    if t.len() == 0 { return }
+    match parse_date_full(t) {
+        .Some(dm) => offer_date_match(mut info, dm, prio),
+        .None => {
+            match scan_date(t) {
+                .Some(dm) => offer_date_match(mut info, dm, prio),
+                .None => {},
+            }
+        },
+    }
+}
+
+fn offer_date_prio(mut info: MetaInfo, iso: str, raw: Option<str>, prio: u64) {
+    if prio >= info.date_prio && iso.len() > 0 {
+        info.date_prio = prio
+        info.published_at = .Some(iso.clone())
+        match raw {
+            .Some(r) => info.published_raw = .Some(r.clone()),
+            .None => info.published_raw = .Some(iso.clone()),
+        }
+    }
+}
+
+pub fn offer_date_match(mut info: MetaInfo, dm: DateMatch, prio: u64) {
+    if prio >= info.date_prio {
+        info.date_prio = prio
+        info.published_at = .Some(dm.iso.clone())
+        info.published_raw = .Some(dm.raw.clone())
+    }
+}
+
+pub fn days_in_month(year: i64, month: u64) -> u64 {
+    if month == 2u64 {
+        let leap: bool = (year % 4i64 == 0 && year % 100i64 != 0) || (year % 400i64 == 0)
+        if leap { 29u64 } else { 28u64 }
+    } else if month == 4u64 || month == 6u64 || month == 9u64 || month == 11u64 {
+        30u64
+    } else { 31u64 }
+}
+
+pub fn valid_ymd(year: i64, month: u64, day: u64) -> bool {
+    year >= 1990 && year <= 2035 && month >= 1 && month <= 12 && day >= 1 && day <= days_in_month(year, month)
+}
+
+pub fn make_iso(year: i64, month: u64, day: u64) -> str {
+    let out: str = ""
+    push_pad_left(mut out, year.to_u64(), 4u64)
+    std.text.push_byte(mut out, '-')
+    push_pad_left(mut out, month, 2u64)
+    std.text.push_byte(mut out, '-')
+    push_pad_left(mut out, day, 2u64)
+    out
+}
+
+fn push_pad_left(mut out: str, v: u64, width: u64) {
+    let buf: [u8; 24] = [0u8; 24]
+    let n: u64 = 0
+    let x: u64 = v
+    if x == 0 {
+        buf[0] = 0u8
+        n = 1
+    } else {
+        while x > 0 && n < 20u64 {
+            buf[n] = (x % 10u64).to_u8()
+            n += 1
+            x = x / 10u64
+        }
+    }
+    let pad: u64 = if width > n { width - n } else { 0u64 }
+    while pad > 0 {
+        std.text.push_byte(mut out, '0')
+        pad -= 1
+    }
+    let k: u64 = n
+    let digits: str = "0123456789"
+    while k > 0 {
+        k -= 1
+        let idx: u64 = buf[k].to_u64() & 15u64
+        let d: view str = digits[idx..idx + 1u64]
+        std.text.push(mut out, d)
+    }
+}
+
+/// Parse a date string that consists of exactly one date.
+pub fn parse_date_full(t: str) -> Option<DateMatch> {
+    let s: str = collapse_ws(t)
+    if s.len() == 0 { return .None }
+    // ISO / numeric forms.
+    match parse_iso_at(s, 0u64, true) {
+        .Some(dm) => return .Some(dm),
+        .None => {},
+    }
+    // Numeric DD.MM.YYYY / MM/DD/YYYY.
+    match parse_numeric_full(s) {
+        .Some(dm) => return .Some(dm),
+        .None => {},
+    }
+    // Chinese date.
+    match parse_chinese(s) {
+        .Some(dm) => return .Some(dm),
+        .None => {},
+    }
+    // Token month-name forms (year only => day 1).
+    parse_words(s)
+}
+
+/// Scan arbitrary text for a date mention; returns the matched substring as `raw`.
+pub fn scan_date(t: str) -> Option<DateMatch> {
+    let s: str = collapse_ws(t)
+    if s.len() == 0 { return .None }
+    // ISO anywhere.
+    let n: u64 = s.len()
+    let i: u64 = 0
+    while i < n {
+        let b: u8 = s.byte(i)
+        if b >= '1' && b <= '2' {
+            match parse_iso_at(s, i, false) {
+                .Some(dm) => return .Some(dm),
+                .None => {},
+            }
+        }
+        i += 1
+    }
+    // Numeric DD.MM.YYYY / D.M.YYYY inside sentence.
+    match scan_numeric(s) {
+        .Some(dm) => return .Some(dm),
+        .None => {},
+    }
+    // Chinese anywhere.
+    match scan_chinese(s) {
+        .Some(dm) => return .Some(dm),
+        .None => {},
+    }
+    // Month names with offsets.
+    scan_words_with_offsets(s)
+}
+
+fn parse_iso_at(s: str, at: u64, exact: bool) -> Option<DateMatch> {
+    let n: u64 = s.len()
+    if at + 4 > n { return .None }
+    let y: i64 = 0
+    let k: u64 = 0
+    while k < 4 {
+        let b: u8 = s.byte(at + k)
+        if b < '0' || b > '9' { return .None }
+        y = y * 10 + (b - '0').to_i64()
+        k += 1
+    }
+    if y < 1990 || y > 2035 { return .None }
+    if at + 5 > n { return .None }
+    let sep1: u8 = s.byte(at + 4)
+    if sep1 != '-' && sep1 != '/' && sep1 != '.' { return .None }
+    // Month: 1-2 digits.
+    let j: u64 = at + 5
+    let ms: u64 = j
+    let mo: u64 = 0
+    while j < n && j - ms < 2 && s.byte(j) >= '0' && s.byte(j) <= '9' {
+        mo = mo * 10 + (s.byte(j) - '0').to_u64()
+        j += 1
+    }
+    if j == ms || j >= n { return .None }
+    let sep2: u8 = s.byte(j)
+    if sep2 != sep1 && !(sep1 == '-' && (sep2 == '-' || sep2 == '/')) { return .None }
+    j += 1
+    let ds: u64 = j
+    let day: u64 = 0
+    while j < n && j - ds < 2 && s.byte(j) >= '0' && s.byte(j) <= '9' {
+        day = day * 10 + (s.byte(j) - '0').to_u64()
+        j += 1
+    }
+    if j == ds { return .None }
+    if exact && j != n {
+        // Allow trailing time after T or space.
+        let tail: u8 = s.byte(j)
+        if tail != 'T' && tail != 't' && tail != ' ' { return .None }
+    }
+    if !valid_ymd(y, mo, day) { return .None }
+    let iso: str = make_iso(y, mo, day)
+    if exact { return .Some(DateMatch { iso, raw: s.clone() }) }
+    let v: view str = s[at..j]
+    .Some(DateMatch { iso, raw: v.to_owned() })
+}
+
+fn parse_numeric_full(s: str) -> Option<DateMatch> {
+    let n: u64 = s.len()
+    // D.M.YYYY or DD.MM.YYYY
+    let j: u64 = 0
+    let d: u64 = 0
+    while j < n && j < 2 && s.byte(j) >= '0' && s.byte(j) <= '9' { d = d * 10 + (s.byte(j) - '0').to_u64(); j += 1 }
+    if j == 0 || j >= n || s.byte(j) != '.' { return .None }
+    j += 1
+    let ms: u64 = j
+    let m: u64 = 0
+    while j < n && j - ms < 2 && s.byte(j) >= '0' && s.byte(j) <= '9' { m = m * 10 + (s.byte(j) - '0').to_u64(); j += 1 }
+    if j == ms || j >= n || s.byte(j) != '.' { return .None }
+    j += 1
+    let ys: u64 = j
+    let y: i64 = 0
+    while j < n && j - ys < 4 && s.byte(j) >= '0' && s.byte(j) <= '9' { y = y * 10 + (s.byte(j) - '0').to_i64(); j += 1 }
+    if j - ys != 4 || j != n { return .None }
+    if !valid_ymd(y, m, d) { return .None }
+    .Some(DateMatch { iso: make_iso(y, m, d), raw: s.clone() })
+}
+
+fn scan_numeric(s: str) -> Option<DateMatch> {
+    let n: u64 = s.len()
+    let i: u64 = 0
+    while i < n {
+        if s.byte(i) >= '0' && s.byte(i) <= '9' {
+            let j: u64 = i
+            let d: u64 = 0
+            while j < n && j - i < 2 && s.byte(j) >= '0' && s.byte(j) <= '9' { d = d * 10 + (s.byte(j) - '0').to_u64(); j += 1 }
+            if j < n && s.byte(j) == '.' {
+                let k: u64 = j + 1
+                let ms: u64 = k
+                let m: u64 = 0
+                while k < n && k - ms < 2 && s.byte(k) >= '0' && s.byte(k) <= '9' { m = m * 10 + (s.byte(k) - '0').to_u64(); k += 1 }
+                if k > ms && k < n && s.byte(k) == '.' {
+                    let q: u64 = k + 1
+                    let ys: u64 = q
+                    let y: i64 = 0
+                    while q < n && q - ys < 4 && s.byte(q) >= '0' && s.byte(q) <= '9' { y = y * 10 + (s.byte(q) - '0').to_i64(); q += 1 }
+                    if q - ys == 4 && valid_ymd(y, m, d) {
+                        let v: view str = s[i..q]
+                        return .Some(DateMatch { iso: make_iso(y, m, d), raw: v.to_owned() })
+                    }
+                }
+            }
+        }
+        i += 1
+    }
+    .None
+}
+
+fn parse_chinese(s: str) -> Option<DateMatch> {
+    // YYYY年M月D日
+    let ni: u64 = match try_find(s, "年") { .Some(v) => v, .None => return .None }
+    let yi: u64 = match try_find(s, "月") { .Some(v) => v, .None => return .None }
+    let di: u64 = match try_find(s, "日") { .Some(v) => v, .None => return .None }
+    if !(yi > ni && di > yi) { return .None }
+    let y: i64 = match parse_digits_i(s[0..ni]) { .Some(v) => v, .None => return .None }
+    let m: u64 = match parse_digits_u(s[ni + 3 .. yi]) { .Some(v) => v, .None => return .None }
+    let d: u64 = match parse_digits_u(s[yi + 3 .. di]) { .Some(v) => v, .None => return .None }
+    if !valid_ymd(y, m, d) { return .None }
+    .Some(DateMatch { iso: make_iso(y, m, d), raw: s.clone() })
+}
+
+fn scan_chinese(s: str) -> Option<DateMatch> {
+    let ni: u64 = match try_find(s, "年") { .Some(v) => v, .None => return .None }
+    let yi: u64 = match try_find(s, "月") { .Some(v) => v, .None => return .None }
+    let di: u64 = match try_find(s, "日") { .Some(v) => v, .None => return .None }
+    if !(yi > ni && di > yi) { return .None }
+    let ys: i64 = if ni >= 4u64 { (ni - 4u64).to_i64() } else { 0i64 }
+    let y: i64 = match parse_digits_i(s[ys.to_u64()..ni]) { .Some(v) => v, .None => return .None }
+    let m: u64 = match parse_digits_u(s[ni + 3 .. yi]) { .Some(v) => v, .None => return .None }
+    let d: u64 = match parse_digits_u(s[yi + 3 .. di]) { .Some(v) => v, .None => return .None }
+    if !valid_ymd(y, m, d) { return .None }
+    let v: view str = s[ys.to_u64() .. di + 3]
+    .Some(DateMatch { iso: make_iso(y, m, d), raw: v.to_owned() })
+}
+
+fn try_find(s: str, needle: str) -> Option<u64> {
+    try { .Some(s.find(needle)?) } catch { NotFound { .. } => .None }
+}
+
+fn parse_digits_u(s: str) -> Option<u64> {
+    if s.len() == 0 || s.len() > 4 { return .None }
+    let v: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        if b < '0' || b > '9' { return .None }
+        v = v * 10 + (b - '0').to_u64()
+        i += 1
+    }
+    .Some(v)
+}
+
+fn parse_digits_i(s: str) -> Option<i64> {
+    match parse_digits_u(s) {
+        .Some(v) => .Some(v.to_i64()),
+        .None => .None,
+    }
+}
+
+fn parse_words(s: str) -> Option<DateMatch> {
+    let parts: Vec<str> = s.split(" ")
+    let n: u64 = parts.len()
+    if n == 0 { return .None }
+    let mi: u64 = n
+    let month: u64 = 0
+    let k: u64 = 0
+    while k < n {
+        let tok: str = strip_date_token(parts[k])
+        let m: u64 = month_of(tok)
+        if m > 0 { mi = k; month = m; break }
+        k += 1
+    }
+    if mi == n { return .None }
+    let year: i64 = -1
+    let day: u64 = 0
+    let has_day: bool = false
+    k = 0
+    while k < n {
+        let near: bool = k != mi && (k + 3u64 >= mi) && (k <= mi + 3u64)
+        let tok: str = strip_date_token(parts[k])
+        let len: u64 = tok.len()
+        if near && len == 4 && is_digits(tok) {
+            let yv: i64 = parse_digits_i(tok) ?? -1
+            if yv >= 1990 && yv <= 2035 && year < 0 { year = yv }
+        } else if near && len >= 1 && len <= 2 && is_digits(tok) {
+            if !has_day {
+                let dv: u64 = parse_digits_u(tok) ?? 0
+                if dv >= 1 && dv <= 31 { day = dv; has_day = true }
+            }
+        }
+        k += 1
+    }
+    if year < 0 { return .None }
+    if !has_day { day = 1 }
+    if !valid_ymd(year, month, day) { return .None }
+    .Some(DateMatch { iso: make_iso(year, month, day), raw: s.clone() })
+}
+
+fn scan_words_with_offsets(s: str) -> Option<DateMatch> {
+    let n: u64 = s.len()
+    // Build tokens with start/end offsets.
+    let starts: Vec<u64> = Vec.new<u64>()
+    let ends: Vec<u64> = Vec.new<u64>()
+    let i: u64 = 0
+    while i < n {
+        while i < n && (is_ws(s.byte(i)) || s.byte(i) == ',' || s.byte(i) == ';' || s.byte(i) == '(' || s.byte(i) == ')') { i += 1 }
+        if i >= n { break }
+        let st: u64 = i
+        while i < n && !is_ws(s.byte(i)) && s.byte(i) != ',' && s.byte(i) != ';' && s.byte(i) != '(' && s.byte(i) != ')' { i += 1 }
+        starts.push(st)
+        ends.push(i)
+    }
+    let nt: u64 = starts.len()
+    if nt < 2 { return .None }
+    let mi: u64 = nt
+    let month: u64 = 0
+    let k: u64 = 0
+    while k < nt {
+        let tok: str = strip_date_token(s[starts[k]..ends[k]])
+        let m: u64 = month_of(tok)
+        if m > 0 { mi = k; month = m; break }
+        k += 1
+    }
+    if mi == nt { return .None }
+    let year: i64 = -1
+    let year_tok: u64 = nt
+    let day: u64 = 0
+    let day_tok: u64 = nt
+    k = 0
+    while k < nt {
+        let near: bool = k != mi && (k + 3u64 >= mi) && (k <= mi + 3u64)
+        if near {
+            let tok: str = strip_date_token(s[starts[k]..ends[k]])
+            let len: u64 = tok.len()
+            if len == 4 && is_digits(tok) {
+                let yv: i64 = parse_digits_i(tok) ?? -1
+                if yv >= 1990 && yv <= 2035 && year < 0 { year = yv; year_tok = k }
+            } else if len >= 1 && len <= 2 && is_digits(tok) && day_tok == nt {
+                let dv: u64 = parse_digits_u(tok) ?? 0
+                if dv >= 1 && dv <= 31 { day = dv; day_tok = k }
+            }
+        }
+        k += 1
+    }
+    if year < 0 { return .None }
+    if day_tok == nt { day = 1 }
+    if !valid_ymd(year, month, day) { return .None }
+    // Ensure tokens are close together (within a short dateline window).
+    let lo: u64 = mi
+    if year_tok < lo { lo = year_tok }
+    if day_tok < lo { lo = day_tok }
+    let hi: u64 = mi
+    if year_tok > hi && year_tok < nt { hi = year_tok }
+    if day_tok > hi && day_tok < nt { hi = day_tok }
+    if hi - lo > 4u64 { return .None }
+    let raw_start: u64 = starts[lo]
+    let raw_end: u64 = ends[hi]
+    let v: view str = s[raw_start..raw_end]
+    .Some(DateMatch { iso: make_iso(year, month, day), raw: v.to_owned() })
+}
+
+fn is_digits(s: str) -> bool {
+    if s.len() == 0 { return false }
+    let i: u64 = 0
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        if b < '0' || b > '9' { return false }
+        i += 1
+    }
+    true
+}
+
+fn strip_date_token(tok: str) -> str {
+    let n: u64 = tok.len()
+    let a: u64 = 0
+    let b: u64 = n
+    while a < b {
+        let c: u8 = tok.byte(a)
+        if c == ',' || c == '.' || c == ':' || c == ';' || c == '(' || c == ')' || c == '[' || c == ']' { a += 1 } else { break }
+    }
+    while b > a {
+        let c: u8 = tok.byte(b - 1)
+        if c == ',' || c == '.' || c == ':' || c == ';' || c == ')' || c == ']' { b -= 1 } else { break }
+    }
+    let v: view str = tok[a..b]
+    v.to_owned()
+}
+
+/// Lowercase ASCII letters and Cyrillic А-Я/Ѐ-ӿ minimal range for month matching.
+pub fn lower_unicode(s: str) -> str {
+    let n: u64 = s.len()
+    let out: str = std.text.with_capacity(n)
+    let i: u64 = 0
+    while i < n {
+        let b: u8 = s.byte(i)
+        if b >= 'A' && b <= 'Z' {
+            std.text.push_byte(mut out, b + 32u8)
+            i += 1
+        } else if b == 0xD0u8 || b == 0xD1u8 {
+            if i + 1 < n {
+                let c: u8 = s.byte(i + 1)
+                let cp: u32 = (((b & 0x1Fu8).to_u32()) << 6) | (c & 0x3Fu8).to_u32()
+                if b == 0xD0u8 && c >= 0x90u8 && c <= 0xAFu8 {
+                    // Cyrillic А-Я -> а-я.
+                    std.text.push_scalar(mut out, cp + 0x20u32)
+                    i += 2
+                } else if b == 0xD0u8 && c >= 0x80u8 && c <= 0x8Fu8 {
+                    // Cyrillic Ѐ-Џ -> ѐ-џ.
+                    std.text.push_scalar(mut out, cp + 0x50u32)
+                    i += 2
+                } else {
+                    let v: view str = s[i..i + 2u64]
+                    std.text.push(mut out, v)
+                    i += 2
+                }
+            } else {
+                let v: view str = s[i..i + 1u64]
+                std.text.push(mut out, v)
+                i += 1
+            }
+        } else {
+            let step: u64 = utf8_step(s, i)
+            let v: view str = s[i..i + step]
+            std.text.push(mut out, v)
+            i += step
+        }
+    }
+    out
+}
+
+pub fn month_of(tok: str) -> u64 {
+    let lo: str = lower_unicode(tok)
+    match lo {
+        "january" | "jan" => 1u64,
+        "february" | "feb" => 2u64,
+        "march" | "mar" => 3u64,
+        "april" | "apr" => 4u64,
+        "may" => 5u64,
+        "june" | "jun" => 6u64,
+        "july" | "jul" => 7u64,
+        "august" | "aug" => 8u64,
+        "september" | "sep" | "sept" => 9u64,
+        "october" | "oct" => 10u64,
+        "november" | "nov" => 11u64,
+        "december" | "dec" => 12u64,
+        "січня" | "січень" | "сiчня" => 1u64,
+        "лютого" | "лютий" => 2u64,
+        "березня" | "березень" => 3u64,
+        "квітня" | "квітень" => 4u64,
+        "травня" | "травень" => 5u64,
+        "червня" | "червень" => 6u64,
+        "липня" | "липень" => 7u64,
+        "серпня" | "серпень" => 8u64,
+        "вересня" | "вересень" => 9u64,
+        "жовтня" | "жовтень" => 10u64,
+        "листопада" | "листопад" => 11u64,
+        "грудня" | "грудень" => 12u64,
+        "января" | "январь" => 1u64,
+        "февраля" | "февраль" => 2u64,
+        "марта" | "март" => 3u64,
+        "апреля" | "апрель" => 4u64,
+        "мая" | "май" => 5u64,
+        "июня" | "июнь" => 6u64,
+        "июля" | "июль" => 7u64,
+        "августа" | "август" => 8u64,
+        "сентября" | "сентябрь" => 9u64,
+        "октября" | "октябрь" => 10u64,
+        "ноября" | "ноябрь" => 11u64,
+        "декабря" | "декабрь" => 12u64,
+        "januar" => 1u64,
+        "februar" => 2u64,
+        "märz" => 3u64,
+        "mai" => 5u64,
+        "juni" => 6u64,
+        "juli" => 7u64,
+        "oktober" => 10u64,
+        "dezember" => 12u64,
+        "janvier" => 1u64,
+        "février" => 2u64,
+        "mars" => 3u64,
+        "avril" => 4u64,
+        "juin" => 6u64,
+        "juillet" => 7u64,
+        "août" => 8u64,
+        "septembre" => 9u64,
+        "octobre" => 10u64,
+        "novembre" => 11u64,
+        "décembre" => 12u64,
+        "enero" => 1u64,
+        "febrero" => 2u64,
+        "marzo" => 3u64,
+        "abril" => 4u64,
+        "mayo" => 5u64,
+        "junio" => 6u64,
+        "julio" => 7u64,
+        "agosto" => 8u64,
+        "septiembre" => 9u64,
+        "octubre" => 10u64,
+        "noviembre" => 11u64,
+        "diciembre" => 12u64,
+        _ => 0u64,
+    }
+}
+
+/// Strip common site-name suffix/prefix from a document title.
+pub fn strip_site_name(title: str, site: str, domain: str) -> str {
+    let t: str = collapse_ws(title)
+    if t.len() == 0 { return t }
+    let seps: [str; 6] = [" | ", " - ", " — ", " – ", " :: ", " » "]
+    let best_left: str = ""
+    let best_right: str = ""
+    for sep in seps {
+        let idx: Option<u64> = try_find(t, sep)
+        match idx {
+            .Some(at) => {
+                let lv: view str = t[0..at]
+                let rv: view str = t[at + sep.len() .. t.len()]
+                let l: str = collapse_ws(lv.to_owned())
+                let r: str = collapse_ws(rv.to_owned())
+                if l.len() > 0 && r.len() > 0 {
+                    best_left = l
+                    best_right = r
+                }
+            },
+            .None => {},
+        }
+    }
+    if best_left.len() > 0 {
+        if site.len() > 0 && std.text.eq_ignore_ascii_case(best_right, site) {
+            return best_left
+        }
+        // Domain match or short site-like suffix.
+        let lo_right: str = std.text.ascii_lower_str(best_right)
+        let clean_dom: str = std.text.replace(domain, "www.", "")
+        if clean_dom.len() > 0 && (lo_right == clean_dom || lo_right.contains(clean_dom)) {
+            return best_left
+        }
+        if best_right.split(" ").len() <= 3 && best_left.split(" ").len() >= 2 && best_left.len() >= 8 {
+            return best_left
+        }
+    }
+    t
+}
+
+pub fn language_primary(raw: str) -> str {
+    let t: str = collapse_ws(raw)
+    let lo: str = std.text.ascii_lower_str(t)
+    let n: u64 = lo.len()
+    let end: u64 = 0
+    while end < n {
+        let b: u8 = lo.byte(end)
+        if b == '-' || b == '_' || b == ' ' { break }
+        end += 1
+    }
+    if end == 0 { return "" }
+    let v: view str = lo[0..end]
+    v.to_owned()
+}
+
+/// Validate an HTTP(S) URL and return its canonical href.
+pub fn valid_http_url(raw: str) -> Option<str> {
+    let t: str = raw.trim()
+    if t.len() == 0 { return .None }
+    let parsed: Option<std.url.Url> = try { .Some(std.url.parse(t)?) } catch { std.Malformed { .. } => .None }
+    let u: std.url.Url = match parsed { .Some(v) => v, .None => return .None }
+    let href: str = u.href()
+    let lo: str = std.text.ascii_lower_str(href)
+    if !lo.starts_with("http://") && !lo.starts_with("https://") { return .None }
+    if u.username().len() > 0 || u.password().len() > 0 { return .None }
+    .Some(href)
+}
+
+pub fn domain_of(url: str) -> str {
+    let parsed: Option<std.url.Url> = try { .Some(std.url.parse(url)?) } catch { std.Malformed { .. } => .None }
+    let u: std.url.Url = match parsed { .Some(v) => v, .None => return "" }
+    let origin: str = u.origin()
+    // Strip scheme://
+    let p: u64 = match try_find(origin, "://") { .Some(v) => v + 3u64, .None => return "" }
+    let n: u64 = origin.len()
+    let end: u64 = n
+    let i: u64 = p
+    while i < n {
+        let b: u8 = origin.byte(i)
+        if b == '/' || b == '?' || b == '#' || b == ':' { end = i; break }
+        i += 1
+    }
+    let host_v: view str = origin[p..end]
+    let host: str = host_v.to_owned()
+    let out: str = host
+    if out.starts_with("www.") {
+        let rest: view str = out[4..out.len()]
+        out = rest.to_owned()
+    }
+    out
+}
+
+/// Resolve `ref` against optional `base`; returns None for unsafe URLs.
+pub fn resolve_url(base: Option<str>, ref: str) -> Option<str> {
+    let t: str = ref.trim()
+    if t.len() == 0 { return .None }
+    let lo: str = std.text.ascii_lower_str(t)
+    if lo.starts_with("javascript:") || lo.starts_with("vbscript:") || lo.starts_with("data:") || lo.starts_with("about:") {
+        return .None
+    }
+    if lo.starts_with("http://") || lo.starts_with("https://") {
+        return valid_http_url(t)
+    }
+    if lo.starts_with("mailto:") || lo.starts_with("tel:") {
+        return .Some(t)
+    }
+    match base {
+        .Some(b) => {
+            let parsed: Option<std.url.Url> = try { .Some(std.url.resolve(b, t)?) } catch { std.Malformed { .. } => .None }
+            let u: std.url.Url = match parsed { .Some(v) => v, .None => return .None }
+            let href: str = u.href()
+            let hlo: str = std.text.ascii_lower_str(href)
+            if hlo.starts_with("http://") || hlo.starts_with("https://") || hlo.starts_with("mailto:") {
+                return .Some(href)
+            }
+            .None
+        },
+        .None => {
+            if t.starts_with("/") && !t.starts_with("//") { return .Some(t) }
+            .None
+        },
+    }
+}
+
+/// Minimal JSON string quoting (used for metaTags and JSON output).
+pub fn json_quote(s: str) -> str {
+    let out: str = "\""
+    let n: u64 = s.len()
+    let i: u64 = 0
+    while i < n {
+        let b: u8 = s.byte(i)
+        if b == '"' { std.text.push(mut out, "\\\"") }
+        else if b == '\\' { std.text.push(mut out, "\\\\") }
+        else if b == '\n' { std.text.push(mut out, "\\n") }
+        else if b == '\r' { std.text.push(mut out, "\\r") }
+        else if b == '\t' { std.text.push(mut out, "\\t") }
+        else if b < 0x20u8 {
+            std.text.push(mut out, "\\u00")
+            push_hex_nibble(mut out, (b >> 4u8).to_u32())
+            push_hex_nibble(mut out, (b & 15u8).to_u32())
+        } else if b < 128u8 {
+            std.text.push_byte(mut out, b)
+        } else {
+            let step: u64 = utf8_step(s, i)
+            let v: view str = s[i..i + step]
+            std.text.push(mut out, v)
+            i += step
+            continue
+        }
+        i += 1
+    }
+    std.text.push_byte(mut out, '"')
+    out
+}
+
+/// Parse JSON-LD scripts as raw text for key fields.
+fn ingest_json_ld(mut info: MetaInfo, raw: str) {
+    // headline / name near @type article
+    match json_field_string(raw, "headline") {
+        .Some(v) => { if info.json_ld_title is .None { info.json_ld_title = .Some(v) } },
+        .None => {},
+    }
+    match json_field_string(raw, "description") {
+        .Some(v) => { if info.json_ld_desc is .None { info.json_ld_desc = .Some(v) } },
+        .None => {},
+    }
+    // published date: prefer article-like objects, across multiple scripts.
+    let cand: JsonDates = json_date_candidates(raw)
+    match cand.preferred {
+        .Some(v) => {
+            if !info.json_ld_date_article {
+                info.json_ld_date_article = true
+                info.json_ld_date = .Some(parse_iso_only(v.clone()))
+                info.json_ld_date_raw = .Some(v)
+            }
+        },
+        .None => {
+            match cand.fallback {
+                .Some(v) => {
+                    if info.json_ld_date is .None {
+                        info.json_ld_date = .Some(parse_iso_only(v.clone()))
+                        info.json_ld_date_raw = .Some(v)
+                    }
+                },
+                .None => {},
+            }
+        },
+    }
+    // author names: scan all "author" entries.
+    let at: u64 = 0
+    while at < raw.len() {
+        match find_key_from(raw, "author", at) {
+            .Some(pos) => {
+                let after: u64 = pos + 8u64
+                match json_name_near(raw, after) {
+                    .Some(name) => {
+                        if !json_vec_has(info.json_ld_authors, name) { info.json_ld_authors.push(name) }
+                    },
+                    .None => {},
+                }
+                at = after
+            },
+            .None => break,
+        }
+    }
+    // publisher name for site.
+    if info.json_ld_site is .None {
+        match find_key_from(raw, "publisher", 0u64) {
+            .Some(pos) => {
+                match json_name_near(raw, pos + 11u64) {
+                    .Some(p) => info.json_ld_site = .Some(p),
+                    .None => {},
+                }
+            },
+            .None => {},
+        }
+    }
+}
+
+fn json_vec_has(v: Vec<str>, s: str) -> bool {
+    for x in v {
+        if x == s { return true }
+    }
+    false
+}
+
+fn json_field_string(raw: str, key: str) -> Option<str> {
+    match find_key_from(raw, key, 0u64) {
+        .Some(pos) => {
+            let j: u64 = pos + key.len() + 2u64
+            let n: u64 = raw.len()
+            while j < n && (is_ws(raw.byte(j)) || raw.byte(j) == ':') { j += 1 }
+            if j < n && raw.byte(j) == '"' {
+                match read_json_string(raw, j) {
+                    .Some(v) => .Some(v),
+                    .None => .None,
+                }
+            } else { .None }
+        },
+        .None => .None,
+    }
+}
+
+fn json_name_near(raw: str, from: u64) -> Option<str> {
+    let n: u64 = raw.len()
+    // Search up to 500 bytes from `from` for "name": "..."
+    let i: u64 = from
+    let limit: u64 = std.num.min(n, from + 600u64)
+    while i < limit {
+        if raw.byte(i) == '"' && matches_key_at(raw, i, "name") {
+            let j: u64 = i + 6u64
+            while j < n && (is_ws(raw.byte(j)) || raw.byte(j) == ':') { j += 1 }
+            if j < n && raw.byte(j) == '"' {
+                return read_json_string(raw, j)
+            }
+        }
+        i += 1
+    }
+    .None
+}
+
+fn find_key_from(raw: str, key: str, from: u64) -> Option<u64> {
+    let n: u64 = raw.len()
+    let k: u64 = key.len()
+    let i: u64 = from
+    while i + k + 2u64 <= n {
+        if raw.byte(i) == '"' && matches_key_at(raw, i, key) {
+            let j: u64 = i + k + 2u64
+            while j < n && is_ws(raw.byte(j)) { j += 1 }
+            if j < n && raw.byte(j) == ':' { return .Some(i) }
+        }
+        i += 1
+    }
+    .None
+}
+
+fn matches_key_at(raw: str, quote_at: u64, key: str) -> bool {
+    let n: u64 = raw.len()
+    let k: u64 = key.len()
+    if quote_at + k + 2u64 > n { return false }
+    if raw.byte(quote_at) != '"' || raw.byte(quote_at + k + 1u64) != '"' { return false }
+    std.text.eq_ignore_ascii_case(raw[quote_at + 1u64 .. quote_at + 1u64 + k], key)
+}
+
+fn read_json_string(raw: str, quote_at: u64) -> Option<str> {
+    let n: u64 = raw.len()
+    let i: u64 = quote_at + 1u64
+    let out: str = ""
+    while i < n {
+        let b: u8 = raw.byte(i)
+        if b == '"' {
+            return .Some(out)
+        }
+        if b == '\\' && i + 1u64 < n {
+            i += 1u64
+            let e: u8 = raw.byte(i)
+            if e == 'n' { std.text.push_byte(mut out, '\n') }
+            else if e == 'r' { std.text.push_byte(mut out, '\r') }
+            else if e == 't' { std.text.push_byte(mut out, '\t') }
+            else if e == '"' { std.text.push_byte(mut out, '"') }
+            else if e == '\\' { std.text.push_byte(mut out, '\\') }
+            else if e == '/' { std.text.push_byte(mut out, '/') }
+            else if e == 'u' && i + 4u64 < n {
+                let cp: u32 = parse_hex4(raw[i + 1u64 .. i + 5u64]) ?? 0u32
+                if cp > 0u32 {
+                    std.text.push_scalar(mut out, cp)
+                }
+                i += 4u64
+            } else if e < 128u8 {
+                std.text.push_byte(mut out, e)
+            } else {
+                return .None
+            }
+            i += 1u64
+            continue
+        }
+        // Copy one UTF-8 sequence.
+        let step: u64 = utf8_step(raw, i)
+        let v: view str = raw[i..i + step]
+        std.text.push(mut out, v)
+        i += step
+    }
+    .None
+}
+
+fn parse_hex4(s: str) -> Option<u32> {
+    if s.len() != 4u64 { return .None }
+    let v: u32 = 0u32
+    let i: u64 = 0u64
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        let d: u32 = if b >= '0' && b <= '9' { (b - '0').to_u32() }
+            else if b >= 'a' && b <= 'f' { (b - 'a').to_u32() + 10u32 }
+            else if b >= 'A' && b <= 'F' { (b - 'A').to_u32() + 10u32 }
+            else { return .None }
+        v = v * 16u32 + d
+        i += 1u64
+    }
+    .Some(v)
+}
+
+fn parse_iso_only(v: str) -> str {
+    let t: str = collapse_ws(v)
+    if t.len() >= 10u64 {
+        let v10: view str = t[0..10u64]
+        match parse_date_full(v10.to_owned()) {
+            .Some(dm) => return dm.iso,
+            .None => {},
+        }
+    }
+    match parse_date_full(t) {
+        .Some(dm) => dm.iso,
+        .None => "",
+    }
+}
+
+fn json_date_candidates(raw: str) -> JsonDates {
+    let n: u64 = raw.len()
+    let preferred: Option<str> = .None
+    let fallback: Option<str> = .None
+    let at: u64 = 0u64
+    while at < n {
+        match find_key_from(raw, "datePublished", at) {
+            .Some(pos) => {
+                let j: u64 = pos + 16u64
+                while j < n && (is_ws(raw.byte(j)) || raw.byte(j) == ':') { j += 1u64 }
+                if j < n && raw.byte(j) == '"' {
+                    match read_json_string(raw, j) {
+                        .Some(v) => {
+                            let valid: bool = match parse_date_full(collapse_ws(v)) { .Some(_) => true, .None => false }
+                            if valid {
+                                if fallback is .None { fallback = .Some(v.clone()) }
+                                let obj: str = surrounding_object(raw, pos)
+                                let lo: str = std.text.ascii_lower_str(obj)
+                                if preferred is .None && (lo.contains("article") || lo.contains("blogposting") || lo.contains("report") || lo.contains("review")) {
+                                    preferred = .Some(v)
+                                }
+                            }
+                        },
+                        .None => {},
+                    }
+                }
+                at = pos + 16u64
+            },
+            .None => break,
+        }
+    }
+    JsonDates { preferred, fallback }
+}
+
+fn surrounding_object(raw: str, pos: u64) -> str {
+    let n: u64 = raw.len()
+    let back: i64 = (if pos < 600u64 { pos } else { 600u64 }).to_i64()
+    let depth: i64 = 0i64
+    let start: u64 = 0u64
+    let off: i64 = 0i64
+    while off <= back {
+        let at: u64 = (pos.to_i64() - off).to_u64()
+        let b: u8 = raw.byte(at)
+        if b == '}' { depth += 1 }
+        else if b == '{' {
+            if depth == 0 { start = at; break }
+            depth -= 1
+        }
+        off += 1i64
+    }
+    let d2: i64 = 0i64
+    let end: u64 = std.num.min(n, pos + 1200u64)
+    let j: u64 = start
+    while j < n && j < pos + 2000u64 {
+        let b: u8 = raw.byte(j)
+        if b == '{' { d2 += 1 }
+        else if b == '}' {
+            d2 -= 1
+            if d2 == 0 { end = j + 1u64; break }
+        }
+        j += 1u64
+    }
+    let v: view str = raw[start..end]
+    v.to_owned()
+}
