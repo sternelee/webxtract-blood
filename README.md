@@ -24,6 +24,7 @@ A pure-Blood reimplementation of [webxtract](../webxtract): extract article meta
 | `wasm.blood` | WebAssembly ABI exports (`wx_extract`, `wx_abi_version`, `wx_root`) for the npm package |
 | `npm/` | Publishable npm package (`webxtract-blood`): Node/browser ESM entries, TypeScript declarations, build script, JS tests |
 | `site/` | Official landing page: live browser WASM demo, pipeline/API/benchmark sections, Blood Mono font (OFL) |
+| `promo/` | Intro film rendered with [Bloodshot](https://github.com/anomalyco/bloodshot): MP4, poster, Blood film source, font (OFL) |
 | `tests.blood`, `html_tests.blood` | 35 Blood tests covering parsing, RCDATA/entities, metadata, dates, rich output, footnotes, base URLs, UTF-8 boundaries, frontmatter, batch, validation |
 | `bench/` | Node comparison harness (`orig.mjs`) and `bench.sh` |
 | `fixtures/` | benchmark fixture corpus and sample article |
@@ -37,6 +38,16 @@ blood check
 blood test
 blood build webxtract.main -o /tmp/webxtract
 ```
+
+## Intro film
+
+The 26 second, 1080p60 introduction film lives in [`promo/`](promo/README.md):
+
+- [`promo/webxtract-intro.mp4`](promo/webxtract-intro.mp4) — final video
+- [`promo/poster.png`](promo/poster.png) — closing title card
+- [`promo/webxtract_intro.blood`](promo/webxtract_intro.blood) — Bloodshot film source
+
+It was built with [anomalyco/bloodshot](https://github.com/anomalyco/bloodshot), Bloodshot's code-first film studio written in Blood. All visuals, typography, timing, and the procedural soundtrack are defined in Blood.
 
 ## Website
 

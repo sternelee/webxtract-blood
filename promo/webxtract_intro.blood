@@ -1,0 +1,417 @@
+/// webxtract-blood. A 26 second code-first introduction to the pure-Blood HTML extractor.
+/// Stage coordinates: 960 x 540 points. Rendered at 1920 x 1080, 60 fps.
+namespace bloodshot.webxtract_intro
+
+priv const FACE: u8 = 16u8
+
+priv const GROUND: ui.Color = ui.Color.srgb(11u8, 7u8, 8u8, 1.0)
+priv const SHEET: ui.Color = ui.Color.srgb(21u8, 16u8, 17u8, 1.0)
+priv const SHEET2: ui.Color = ui.Color.srgb(27u8, 19u8, 22u8, 1.0)
+priv const LINE: ui.Color = ui.Color.srgb(43u8, 34u8, 36u8, 1.0)
+priv const TEXT: ui.Color = ui.Color.srgb(207u8, 195u8, 199u8, 1.0)
+priv const STRONG: ui.Color = ui.Color.srgb(255u8, 250u8, 250u8, 1.0)
+priv const QUIET: ui.Color = ui.Color.srgb(147u8, 134u8, 139u8, 1.0)
+priv const DIM: ui.Color = ui.Color.srgb(101u8, 89u8, 94u8, 1.0)
+priv const BLOOD: ui.Color = ui.Color.srgb(245u8, 22u8, 44u8, 1.0)
+priv const BLOOD_LIGHT: ui.Color = ui.Color.srgb(255u8, 82u8, 96u8, 1.0)
+priv const GREEN: ui.Color = ui.Color.srgb(105u8, 213u8, 140u8, 1.0)
+
+priv const TOTAL_NS: u64 = 26_000_000_000u64
+
+priv fn ms_at(ms: u64) -> u64 { bloodshot.ms(ms) }
+
+priv fn vis(t: u64, in_at: u64, in_dur: u64, out_at: u64, out_dur: u64) -> f32 {
+    let a = bloodshot.ease_window(t, in_at, in_dur)
+    let b = 1.0 - bloodshot.ease_window(t, out_at, out_dur)
+    std.num.min<f32>(a, b)
+}
+
+/// Filled rectangle drawn directly on Stage. Used for rules, bars, dots and the progress line.
+priv fn fill_rect(
+    mut stage: bloodshot.Stage,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    ink: ui.Color,
+    alpha: f32,
+) {
+    if w <= 0.01 || h <= 0.01 || alpha <= 0.004 { return }
+    let c = bloodshot.with_alpha(ink, alpha)
+    stage.fill_quad_gradient(
+        [ui.canvas.Pt.new(x, y), ui.canvas.Pt.new(x + w, y), ui.canvas.Pt.new(x + w, y + h), ui.canvas.Pt.new(x, y + h)],
+        [c, c, c, c],
+        1.0,
+    )
+}
+
+priv fn panel(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    key: str,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    radius: f32,
+    fill: ui.Color,
+    border: ui.Color,
+    border_w: f32,
+    alpha: f32,
+) {
+    if w <= 0.01 || h <= 0.01 || alpha <= 0.004 { return }
+    let _ = bloodshot.draw_panel(mut v, key, ui.Rect.new(x, y, w, h), bloodshot.PanelSpec {
+        radius: radius,
+        fill: bloodshot.with_alpha(fill, alpha),
+        border: bloodshot.with_alpha(border, alpha),
+        border_w: border_w,
+    })
+}
+
+priv fn text(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    key: str,
+    s: str,
+    x: f32,
+    y: f32,
+    pt: f32,
+    ink: ui.Color,
+    alpha: f32,
+) {
+    if alpha <= 0.004 || s.len == 0 { return }
+    bloodshot.draw_text(mut v, mut stage, key, s, bloodshot.TextSpec {
+        x: x,
+        y: y,
+        size_pt: pt,
+        face: FACE,
+        ink: bloodshot.with_alpha(ink, alpha),
+    })
+}
+
+@derive(Copy)
+pub struct Rig {
+    pub top_right_w: f32,
+}
+
+impl bloodshot.Painter for Rig {
+    fn draw(r: Rig, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        let t = sample.t_ns
+        let root_st = v.style(ui.Style { bg: .Some(GROUND) })
+        v.stack("root", ui.Box { style: root_st, w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            // Soft red-tinted ground, top-left light falloff.
+            stage.fill_quad_gradient(
+                [ui.canvas.Pt.new(0.0, 0.0), ui.canvas.Pt.new(960.0, 0.0), ui.canvas.Pt.new(960.0, 540.0), ui.canvas.Pt.new(0.0, 540.0)],
+                [ui.Color.srgb(34u8, 10u8, 14u8, 1.0), GROUND, GROUND, ui.Color.srgb(20u8, 8u8, 11u8, 1.0)],
+                1.0,
+            )
+
+            // Subtle editorial grid.
+            let grid_a = 0.22 * bloodshot.ease_window(t, 0u64, ms_at(900u64))
+            let gx: f32 = 80.0
+            while gx < 960.0 {
+                fill_rect(mut stage, gx, 0.0, 1.0, 540.0, LINE, grid_a)
+                gx += 80.0
+            }
+            let gy: f32 = 80.0
+            while gy < 540.0 {
+                fill_rect(mut stage, 0.0, gy, 960.0, 1.0, LINE, grid_a)
+                gy += 80.0
+            }
+
+            // Persistent top bar.
+            let chrome = bloodshot.ease_window(t, ms_at(120u64), ms_at(700u64))
+            fill_rect(mut stage, 72.0, 40.0, 9.0, 9.0, BLOOD, chrome)
+            text(mut v, mut stage, "brand", "webxtract-blood", 91.0, 30.0, 14.0, STRONG, chrome)
+            text(mut v, mut stage, "topright", "PURE BLOOD / WASM32", 960.0 - 72.0 - r.top_right_w, 31.0, 12.0, QUIET, chrome * 0.9)
+
+            // ── Scene 1: Hero (0.0 – 4.2 s) ─────────────────────────────────────────────
+            let hero_out = ms_at(3700u64)
+            let a1 = vis(t, ms_at(220u64), ms_at(620u64), hero_out, ms_at(420u64))
+            if a1 > 0.004 {
+                let u1 = bloodshot.ease_window(t, ms_at(220u64), ms_at(720u64))
+                let y1 = 148.0 + (1.0 - u1) * 22.0
+                text(mut v, mut stage, "h1", "HTML in.", 96.0, y1, 92.0, STRONG, a1)
+
+                let u2 = bloodshot.ease_window(t, ms_at(920u64), ms_at(760u64))
+                let y2 = 248.0 + (1.0 - u2) * 22.0
+                let a2 = vis(t, ms_at(920u64), ms_at(620u64), hero_out, ms_at(420u64))
+                text(mut v, mut stage, "h2", "Signal out.", 96.0, y2, 92.0, STRONG, a2)
+
+                // Red rule under the headline.
+                let rule = bloodshot.ease_window(t, ms_at(1500u64), ms_at(900u64))
+                fill_rect(mut stage, 98.0, 370.0, 300.0 * rule, 2.0, BLOOD, 0.9 * a2)
+
+                let a3 = vis(t, ms_at(1850u64), ms_at(700u64), hero_out, ms_at(420u64))
+                let u3 = bloodshot.ease_window(t, ms_at(1850u64), ms_at(800u64))
+                text(mut v, mut stage, "lead", "A pure-Blood article extractor, compiled to wasm32.", 98.0, 388.0 + (1.0 - u3) * 10.0, 21.0, TEXT, a3)
+                text(mut v, mut stage, "lead2", "One tolerant parser. Zero imports.", 98.0, 418.0 + (1.0 - u3) * 10.0, 21.0, QUIET, a3 * 0.95)
+            }
+
+            // ── Scene 2: API (4.0 – 9.8 s) ──────────────────────────────────────────────
+            let s2_out = ms_at(9300u64)
+            let a2s = vis(t, ms_at(4020u64), ms_at(620u64), s2_out, ms_at(420u64))
+            if a2s > 0.004 {
+                let u = bloodshot.ease_window(t, ms_at(4020u64), ms_at(760u64))
+                text(mut v, mut stage, "s2title", "Two lines to a clean article.", 96.0, 88.0 + (1.0 - u) * 14.0, 46.0, STRONG, a2s)
+                text(mut v, mut stage, "s2sub", "Pass raw HTML. Ask for what you need.", 96.0, 148.0, 20.0, QUIET, a2s * 0.96)
+
+                let card = bloodshot.ease_window(t, ms_at(4480u64), ms_at(760u64))
+                let card_a = a2s * card
+                let cy = 190.0 + (1.0 - card) * 16.0
+                fill_rect(mut stage, 96.0, cy, 768.0, 300.0, SHEET, card_a)
+                panel(mut v, "codecard", 96.0, cy, 768.0, 300.0, 10.0, SHEET, LINE, 1.0, card_a)
+                fill_rect(mut stage, 96.0, cy, 768.0, 38.0, SHEET2, card_a)
+                panel(mut v, "codebar", 96.0, cy, 768.0, 38.0, 10.0, SHEET2, LINE, 0.0, card_a)
+                fill_rect(mut stage, 96.0, cy + 37.0, 768.0, 1.0, LINE, card_a)
+                fill_rect(mut stage, 116.0, cy + 15.0, 8.0, 8.0, BLOOD, card_a)
+                fill_rect(mut stage, 132.0, cy + 15.0, 8.0, 8.0, DIM, card_a)
+                fill_rect(mut stage, 148.0, cy + 15.0, 8.0, 8.0, DIM, card_a)
+                text(mut v, mut stage, "codefile", "article.html", 170.0, cy + 9.0, 13.0, QUIET, card_a)
+
+                let l1 = a2s * bloodshot.ease_window(t, ms_at(4700u64), ms_at(420u64))
+                let l2 = a2s * bloodshot.ease_window(t, ms_at(4920u64), ms_at(420u64))
+                let l3 = a2s * bloodshot.ease_window(t, ms_at(5140u64), ms_at(420u64))
+                let l4 = a2s * bloodshot.ease_window(t, ms_at(5360u64), ms_at(420u64))
+                let l5 = a2s * bloodshot.ease_window(t, ms_at(5580u64), ms_at(420u64))
+                let l6 = a2s * bloodshot.ease_window(t, ms_at(5800u64), ms_at(420u64))
+                let l7 = a2s * bloodshot.ease_window(t, ms_at(6020u64), ms_at(420u64))
+
+                text(mut v, mut stage, "c1", "import { extract } from \"webxtract-blood\"", 124.0, cy + 58.0, 17.0, TEXT, l1)
+                text(mut v, mut stage, "c2", "const page = await extract(html, {", 124.0, cy + 88.0, 17.0, STRONG, l2)
+                text(mut v, mut stage, "c3", "  formats: [\"text\", \"markdown\", \"html\"],", 124.0, cy + 118.0, 17.0, GREEN, l3)
+                text(mut v, mut stage, "c4", "  url: \"https://example.org/post\",", 124.0, cy + 148.0, 17.0, GREEN, l4)
+                text(mut v, mut stage, "c5", "});", 124.0, cy + 178.0, 17.0, TEXT, l5)
+                text(mut v, mut stage, "c6", "console.log(page.title, page.authors);", 124.0, cy + 208.0, 17.0, STRONG, l6)
+
+                // Output tokens along the bottom of the card.
+                let chips = bloodshot.ease_window(t, ms_at(6320u64), ms_at(700u64))
+                let chip_a = a2s * chips
+                let names: [str; 4] = ["text", "markdown", "html", "metadata"]
+                for i in 0..4u64 {
+                    let cw = bloodshot.text_w(names[i], 13.0, FACE) + 26.0
+                    let x = 124.0 + i.to_f32() * 168.0
+                    let cy2 = cy + 240.0 + (1.0 - chips) * 8.0
+                    fill_rect(mut stage, x, cy2, cw, 26.0, SHEET2, chip_a)
+                    panel(mut v, "chip$i", x, cy2, cw, 26.0, 13.0, SHEET2, LINE, 1.0, chip_a)
+                    text(mut v, mut stage, "chipt$i", names[i], x + 13.0, cy2 + 5.0, 13.0, if i == 3u64 { GREEN } else { TEXT }, chip_a)
+                }
+                text(mut v, mut stage, "c7", "// -> title, authors, publishedAt, bodyText, markdown, html", 124.0, cy + 276.0, 12.0, QUIET, l7 * 0.9)
+            }
+
+            // ── Scene 3: Outputs (9.4 – 14.6 s) ─────────────────────────────────────────
+            let s3_out = ms_at(14100u64)
+            let a3s = vis(t, ms_at(9420u64), ms_at(620u64), s3_out, ms_at(420u64))
+            if a3s > 0.004 {
+                let u = bloodshot.ease_window(t, ms_at(9420u64), ms_at(760u64))
+                text(mut v, mut stage, "s3title", "One parser. Four clean outputs.", 96.0, 76.0 + (1.0 - u) * 14.0, 44.0, STRONG, a3s)
+                text(mut v, mut stage, "s3sub", "Metadata, readable text, Markdown and sanitized HTML.", 96.0, 134.0, 20.0, QUIET, a3s * 0.96)
+
+                let titles: [str; 4] = ["Metadata", "Text", "Markdown", "Clean HTML"]
+                let subs: [str; 4] = ["title · authors", "bodyText", "structured", "safe markup"]
+                let rows1: [str; 4] = ["title", "Article body", "# Heading", "<article>"]
+                let rows2: [str; 4] = ["authors", "paragraphs", "**bold**", "<h1>…</h1>"]
+                let rows3: [str; 4] = ["publishedAt", "lists & quotes", "[link](url)", "<p>…</p>"]
+                let rows4: [str; 4] = ["site · language", "fast path", "```code```", "relative URLs"]
+                for i in 0..4u64 {
+                    let start = ms_at(9680u64 + i * 130u64)
+                    let uu = bloodshot.ease_window(t, start, ms_at(680u64))
+                    let aa = a3s * uu
+                    let x = 72.0 + i.to_f32() * 208.0
+                    let y = 188.0 + (1.0 - uu) * 20.0
+                    fill_rect(mut stage, x, y, 192.0, 290.0, SHEET, aa)
+                    panel(mut v, "outcard$i", x, y, 192.0, 290.0, 9.0, SHEET, LINE, 1.0, aa)
+                    fill_rect(mut stage, x, y, 192.0, 3.0, if i == 0u64 { BLOOD } else { LINE }, aa)
+                    text(mut v, mut stage, "outnum$i", "0${i + 1u64}", x + 18.0, y + 22.0, 12.0, BLOOD_LIGHT, aa)
+                    text(mut v, mut stage, "outtitle$i", titles[i], x + 18.0, y + 46.0, 20.0, STRONG, aa)
+                    text(mut v, mut stage, "outsub$i", subs[i], x + 18.0, y + 78.0, 11.0, QUIET, aa)
+                    fill_rect(mut stage, x + 18.0, y + 104.0, 156.0, 1.0, LINE, aa)
+                    let r1 = a3s * bloodshot.ease_window(t, start + ms_at(160u64), ms_at(420u64))
+                    let r2 = a3s * bloodshot.ease_window(t, start + ms_at(290u64), ms_at(420u64))
+                    let r3 = a3s * bloodshot.ease_window(t, start + ms_at(420u64), ms_at(420u64))
+                    let r4 = a3s * bloodshot.ease_window(t, start + ms_at(550u64), ms_at(420u64))
+                    text(mut v, mut stage, "outr1$i", rows1[i], x + 18.0, y + 122.0, 14.0, if i == 0u64 { GREEN } else { TEXT }, r1)
+                    text(mut v, mut stage, "outr2$i", rows2[i], x + 18.0, y + 152.0, 14.0, TEXT, r2)
+                    text(mut v, mut stage, "outr3$i", rows3[i], x + 18.0, y + 182.0, 14.0, TEXT, r3)
+                    text(mut v, mut stage, "outr4$i", rows4[i], x + 18.0, y + 212.0, 14.0, QUIET, r4)
+                    fill_rect(mut stage, x + 18.0, y + 254.0, 120.0 * uu, 4.0, if i == 0u64 { BLOOD } else { LINE }, aa)
+                }
+            }
+
+            // ── Scene 4: Benchmarks (14.2 – 19.8 s) ─────────────────────────────────────
+            let s4_out = ms_at(19300u64)
+            let a4s = vis(t, ms_at(14220u64), ms_at(620u64), s4_out, ms_at(420u64))
+            if a4s > 0.004 {
+                let u = bloodshot.ease_window(t, ms_at(14220u64), ms_at(760u64))
+                text(mut v, mut stage, "s4title", "Fast where it counts.", 96.0, 70.0 + (1.0 - u) * 14.0, 46.0, STRONG, a4s)
+                text(mut v, mut stage, "s4sub", "Warm process, 9-page corpus, Apple arm64.", 96.0, 128.0, 18.0, QUIET, a4s * 0.96)
+
+                // Group 1: text only.
+                let g1 = a4s * bloodshot.ease_window(t, ms_at(14700u64), ms_at(560u64))
+                text(mut v, mut stage, "g1label", "Text only", 96.0, 196.0, 18.0, STRONG, g1)
+                text(mut v, mut stage, "g1node", "Node extractor", 96.0, 232.0, 13.0, QUIET, g1)
+                text(mut v, mut stage, "g1blood", "webxtract-blood", 96.0, 270.0, 13.0, STRONG, g1)
+                let b1n = bloodshot.ease_window(t, ms_at(14900u64), ms_at(900u64))
+                let b1b = bloodshot.ease_window(t, ms_at(15500u64), ms_at(900u64))
+                fill_rect(mut stage, 232.0, 230.0, 520.0, 22.0, SHEET, g1)
+                fill_rect(mut stage, 232.0, 230.0, 520.0 * (248.0 / 525.0) * b1n, 22.0, DIM, g1)
+                text(mut v, mut stage, "b1nv", "248 µs", 232.0 + 520.0 * (248.0 / 525.0) * b1n + 10.0, 232.0, 13.0, QUIET, g1 * b1n)
+                fill_rect(mut stage, 232.0, 268.0, 520.0, 22.0, SHEET, g1)
+                fill_rect(mut stage, 232.0, 268.0, 520.0 * (39.0 / 525.0) * b1b, 22.0, BLOOD, g1)
+                text(mut v, mut stage, "b1bv", "39 µs", 232.0 + 520.0 * (39.0 / 525.0) * b1b + 10.0, 270.0, 13.0, STRONG, g1 * b1b)
+
+                // Group 2: rich output.
+                let g2 = a4s * bloodshot.ease_window(t, ms_at(15700u64), ms_at(560u64))
+                text(mut v, mut stage, "g2label", "Rich output", 96.0, 336.0, 18.0, STRONG, g2)
+                text(mut v, mut stage, "g2node", "Node extractor", 96.0, 372.0, 13.0, QUIET, g2)
+                text(mut v, mut stage, "g2blood", "webxtract-blood", 96.0, 410.0, 13.0, STRONG, g2)
+                let b2n = bloodshot.ease_window(t, ms_at(15900u64), ms_at(900u64))
+                let b2b = bloodshot.ease_window(t, ms_at(16500u64), ms_at(900u64))
+                fill_rect(mut stage, 232.0, 370.0, 520.0, 22.0, SHEET, g2)
+                fill_rect(mut stage, 232.0, 370.0, 520.0 * b2n, 22.0, DIM, g2)
+                text(mut v, mut stage, "b2nv", "525 µs", 232.0 + 520.0 * b2n + 10.0, 372.0, 13.0, QUIET, g2 * b2n)
+                fill_rect(mut stage, 232.0, 408.0, 520.0, 22.0, SHEET, g2)
+                fill_rect(mut stage, 232.0, 408.0, 520.0 * (57.0 / 525.0) * b2b, 22.0, BLOOD, g2)
+                text(mut v, mut stage, "b2bv", "57 µs", 232.0 + 520.0 * (57.0 / 525.0) * b2b + 10.0, 410.0, 13.0, STRONG, g2 * b2b)
+
+                let stats = a4s * bloodshot.ease_window(t, ms_at(17200u64), ms_at(700u64))
+                text(mut v, mut stage, "stat1", "6–9×", 96.0, 464.0, 28.0, BLOOD, stats)
+                text(mut v, mut stage, "stat1l", "faster", 190.0, 472.0, 14.0, QUIET, stats)
+                text(mut v, mut stage, "stat2", "234 KB", 330.0, 464.0, 28.0, STRONG, stats)
+                text(mut v, mut stage, "stat2l", "gzipped", 450.0, 472.0, 14.0, QUIET, stats)
+                text(mut v, mut stage, "stat3", "0", 610.0, 464.0, 28.0, GREEN, stats)
+                text(mut v, mut stage, "stat3l", "imports / deps", 642.0, 472.0, 14.0, QUIET, stats)
+            }
+
+            // ── Scene 5: Closing (19.4 – 26.0 s) ────────────────────────────────────────
+            let a5s = bloodshot.ease_window(t, ms_at(19620u64), ms_at(720u64))
+            if a5s > 0.004 {
+                let u = bloodshot.ease_window(t, ms_at(19620u64), ms_at(820u64))
+                text(mut v, mut stage, "s5title", "webxtract-blood", 96.0, 126.0 + (1.0 - u) * 18.0, 76.0, STRONG, a5s)
+                let tag = a5s * bloodshot.ease_window(t, ms_at(20100u64), ms_at(700u64))
+                text(mut v, mut stage, "s5tag", "HTML in. Signal out.", 98.0, 226.0, 27.0, BLOOD, tag)
+
+                let line = bloodshot.ease_window(t, ms_at(20100u64), ms_at(800u64))
+                fill_rect(mut stage, 98.0, 276.0, 764.0 * line, 1.0, LINE, a5s)
+
+                let inst = a5s * bloodshot.ease_window(t, ms_at(20500u64), ms_at(700u64))
+                let iy = 306.0 + (1.0 - bloodshot.ease_window(t, ms_at(20500u64), ms_at(760u64))) * 12.0
+                fill_rect(mut stage, 96.0, iy, 510.0, 62.0, SHEET, inst)
+                panel(mut v, "instcard", 96.0, iy, 510.0, 62.0, 8.0, SHEET, LINE, 1.0, inst)
+                fill_rect(mut stage, 116.0, iy + 24.0, 10.0, 14.0, BLOOD, inst)
+                text(mut v, mut stage, "inst", "npm i webxtract-blood", 142.0, iy + 16.0, 23.0, STRONG, inst)
+                text(mut v, mut stage, "instnote", "Node · Browser · CLI", 630.0, iy + 20.0, 16.0, QUIET, inst)
+
+                let links = a5s * bloodshot.ease_window(t, ms_at(21000u64), ms_at(700u64))
+                text(mut v, mut stage, "link1", "sterne.cn/webxtract-blood", 98.0, 400.0, 19.0, STRONG, links)
+                text(mut v, mut stage, "link2", "github.com/sternelee/webxtract-blood", 98.0, 432.0, 19.0, TEXT, links * 0.92)
+                text(mut v, mut stage, "link3", "npmjs.com/package/webxtract-blood", 98.0, 464.0, 16.0, QUIET, links * 0.85)
+
+                let badge = a5s * bloodshot.ease_window(t, ms_at(21300u64), ms_at(700u64))
+                text(mut v, mut stage, "badge1", "v0.1.1", 806.0, 404.0, 15.0, BLOOD_LIGHT, badge)
+                text(mut v, mut stage, "badge2", "PURE BLOOD", 806.0, 432.0, 12.0, QUIET, badge * 0.9)
+            }
+
+            // Bottom progress line across the whole film.
+            let prog = bloodshot.ramp(t, 0u64, TOTAL_NS)
+            fill_rect(mut stage, 0.0, 536.0, 960.0 * prog, 3.0, BLOOD, 0.72)
+        }
+    }
+}
+
+priv fn build_scene(wav: Option<str>) -> bloodshot.Scene<Rig> needs { std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Open")
+    seq.seek(ms_at(4000u64))
+    let _ = seq.beat("API")
+    seq.seek(ms_at(9400u64))
+    let _ = seq.beat("Outputs")
+    seq.seek(ms_at(14200u64))
+    let _ = seq.beat("Bench")
+    seq.seek(ms_at(19400u64))
+    let _ = seq.beat("Close")
+
+    let clips: Vec<bloodshot.AudioClip> = match wav {
+        .Some(path) => {
+            let track = audio.sfx.Track.new(TOTAL_NS, 48000u32)
+            // Soft scene markers and type ticks.
+            track.tap(ms_at(220u64), 180.0, 0.55, 90.0, 0.15, -0.25, 0.20)
+            track.chime(ms_at(300u64), 220.0, 1400.0, 0.25, -0.2, 0.14)
+            track.chime(ms_at(980u64), 330.0, 1200.0, 0.22, 0.15, 0.12)
+            track.tap(ms_at(1500u64), 240.0, 0.6, 80.0, 0.10, 0.2, 0.12)
+            track.tap(ms_at(4020u64), 160.0, 0.6, 100.0, 0.12, 0.0, 0.16)
+            track.chime(ms_at(4480u64), 392.0, 900.0, 0.20, 0.0, 0.10)
+            let tick_ms: [u64; 7] = [4700, 4920, 5140, 5360, 5580, 5800, 6020]
+            for i in 0..7u64 {
+                track.tap(ms_at(tick_ms[i]), 620.0 + i.to_f64() * 40.0, 0.75, 42.0, 0.55, if i % 2u64 == 0u64 { -0.3 } else { 0.3 }, 0.055)
+            }
+            track.chime(ms_at(6320u64), 523.25, 1100.0, 0.24, 0.0, 0.12)
+            track.tap(ms_at(9420u64), 180.0, 0.6, 90.0, 0.10, 0.0, 0.14)
+            let card_ms: [u64; 4] = [9680, 9810, 9940, 10070]
+            let card_f: [f64; 4] = [392.0, 493.88, 587.33, 783.99]
+            for i in 0..4u64 {
+                track.chime(ms_at(card_ms[i]), card_f[i], 900.0, 0.18, -0.35 + i.to_f32() * 0.23, 0.09)
+            }
+            track.tap(ms_at(14220u64), 160.0, 0.6, 100.0, 0.10, 0.0, 0.14)
+            track.tap(ms_at(14900u64), 260.0, 0.55, 80.0, 0.08, -0.25, 0.10)
+            track.tap(ms_at(15500u64), 300.0, 0.55, 80.0, 0.08, 0.15, 0.10)
+            track.tap(ms_at(15900u64), 260.0, 0.55, 80.0, 0.08, -0.25, 0.10)
+            track.tap(ms_at(16500u64), 300.0, 0.55, 80.0, 0.08, 0.15, 0.10)
+            track.chime(ms_at(17200u64), 440.0, 1200.0, 0.22, 0.0, 0.11)
+            track.tap(ms_at(19620u64), 180.0, 0.6, 90.0, 0.12, 0.0, 0.16)
+            track.chime(ms_at(20100u64), 392.0, 1500.0, 0.26, -0.1, 0.12)
+            track.chime(ms_at(20500u64), 523.25, 1700.0, 0.28, 0.1, 0.12)
+            track.chime(ms_at(21300u64), 783.99, 1800.0, 0.30, 0.0, 0.08)
+            bloodshot.write_wav_i16(path, track.master_clean(-18.5, -1.5))?
+            [bloodshot.AudioClip.single(path)]
+        }
+        .None => []
+    }
+
+    let top_right = "PURE BLOOD / WASM32"
+    bloodshot.Scene<Rig> {
+        title: "webxtract-blood — HTML in. Signal out."
+        duration_ns: TOTAL_NS
+        tl: seq.compile_timeline()?
+        spec: bloodshot.CanvasSpec {
+            shutter_samples: bloodshot.SubSamples(8u8)
+            ..bloodshot.CanvasSpec.hd1080p60()
+        }
+        rig: Rig {
+            top_right_w: bloodshot.exact_advance(top_right, 12.0, FACE)
+        }
+        fonts: [bloodshot.FontSpec { slot: FACE, spec: "assets/bloodshot-promo/BloodMonoFlat.ttf" }]
+        auto_glide: true
+        audio: clips
+    }
+}
+
+pub fn webxtract_intro_scene() -> bloodshot.Scene<Rig> needs { std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
+    build_scene(.Some("target/webxtract_intro.wav"))?
+}
+
+pub fn run(args: Vec<str>) -> u8 needs {
+    std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock,
+    ui.WindowHost, bloodshot.Host, bloodshot.TextHost
+} {
+    let params = try { bloodshot.FilmParams.parse(args)? } catch { u => return cli.report(u) }
+    try {
+        params.apply_cli_overrides()?
+        let .Some(opts) = params.finish()? else { return 0u8 }
+        if !opts.uses_audio() {
+            return bloodshot.run_scene_cli(build_scene(.None)?, opts)
+        }
+        let tmp_dir = std.sys.temp_dir()
+        let (pid, nonce) = std.sys.Fs.temp_seed("webxtract-intro")
+        let wav = std.path.join_in(std.path.host_flavor(), tmp_dir, "bloodshot-webxtract-intro-${pid}-${nonce}.wav")
+        defer { std.sys.Fs.remove(wav) ?? () }
+        bloodshot.run_scene_cli(build_scene(.Some(wav.clone()))?, opts)
+    } catch {
+        e => { std.sys.Stdio.eprintln("webxtract intro: ${e.detail}"); 1u8 }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        run(std.os.args())
+    }
+}
