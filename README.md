@@ -59,10 +59,10 @@ The publishable npm package lives in [`npm/`](npm/README.md) as `webxtract-blood
 cd npm
 npm run build     # requires blood (or BLOOD=/path) and wasm-ld (or BLOOD_WASM_LD=/path)
 npm test
-npm pack          # webxtract-blood-0.1.0.tgz (~243 KB)
+npm pack          # webxtract-blood-0.1.1.tgz (~243 KB)
 ```
 
-The build compiles `webxtract.wasm_root` for `wasm32-unknown-unknown` with `--emit cdylib --opt z`, refreshes `schema.json`/`LICENSE`, and verifies `modelVersion` matches package name + version (`webxtract-blood-0.1.0`).
+The build compiles `webxtract.wasm_root` for `wasm32-unknown-unknown` with `--emit cdylib --opt z`, refreshes `schema.json`/`LICENSE`, and verifies `modelVersion` matches package name + version (`webxtract-blood-0.1.1`).
 
 ## CLI
 

@@ -1,6 +1,6 @@
 {
   "name": "webxtract-blood",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Pure-Blood HTML article extractor compiled to WebAssembly: metadata, text, Markdown and cleaned HTML. API compatible with webxtract.",
   "license": "MIT",
   "type": "module",

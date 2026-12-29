@@ -1,7 +1,7 @@
 // Shared webxtract-blood core: WebAssembly ABI glue + webxtract-compatible API.
 // No Node-only imports here; both Node and browser loaders use createApi().
 
-export const MODEL_VERSION = "webxtract-blood-0.1.0";
+export const MODEL_VERSION = "webxtract-blood-0.1.1";
 
 const MAX_INPUT_BYTES = 10 * 1024 * 1024;
 const FLAG_TEXT = 1;

@@ -60,7 +60,7 @@ With the default `formats: ["text"]` you get the core article fields and nothing
 
 ```ts
 {
-  modelVersion: "webxtract-blood-0.1.0",
+  modelVersion: "webxtract-blood-0.1.1",
   isArticle, isArticleConfidence,
   title, titleConfidence,
   authors, authorConfidences, bylineConfidence, authorPresence,

@@ -1,6 +1,6 @@
 namespace webxtract
 
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.1.1"
 
 priv const HELP: str = "webxtract ${VERSION} - extract article metadata and body from HTML\n\nusage:\n  webxtract [extract] [options] [FILE]\n  webxtract bench ITER FILE... [options]\n\noptions:\n  --url URL             source page URL for link resolution and metadata\n  --format F            text, markdown or html (repeatable)\n  --formats LIST        comma-separated formats: text,markdown,html\n  --frontmatter         prepend YAML frontmatter to Markdown\n  --json                emit the full extraction result as JSON\n  --version             print the version\n  --help                print this help\n\nWith no FILE (or FILE is -), input is read from stdin.\nWith no --format, output is plain body text; with --format markdown/html the\nselected representation is printed. With --json the JSON document is printed.\n"
 

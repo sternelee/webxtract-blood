@@ -1,6 +1,6 @@
 namespace webxtract
 
-pub const MODEL_VERSION: str = "webxtract-blood-0.1.0"
+pub const MODEL_VERSION: str = "webxtract-blood-0.1.1"
 
 pub struct DateMatch {
     pub iso: str,
