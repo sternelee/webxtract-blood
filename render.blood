@@ -456,7 +456,8 @@ pub fn choose_body(d: Dom, meta: MetaInfo, rich: bool) -> RootChoice {
         let tag: str = d.nodes[i].tag
         if is_candidate_tag(tag) && !node_skipped(d, i) {
             let tl: u64 = a.text_len[i]
-            if tl >= 15u64 {
+            let min_tl: u64 = if rich { 1u64 } else { 15u64 }
+            if tl >= min_tl {
                 let words: u64 = a.words[i]
                 let paras: u64 = a.paras[i]
                 let links: u64 = a.link_len[i]
@@ -541,7 +542,7 @@ fn page_is_product(d: Dom, meta: MetaInfo) -> bool {
 pub fn render_body(d: Dom, root: u64, meta: MetaInfo, base: Option<str>, text_only: bool) -> BodyResult {
     let state: RenderState = RenderState.new(base, match meta.title { .Some(t) => t.clone(), .None => "" }, text_only)
     let st: RenderState = state
-    if root > 0u64 {
+    if d.nodes[root].children.len() > 0u64 {
         collect_flow(d, root, mut st)
     }
     // Flush any footnotes that were discovered.
@@ -626,7 +627,8 @@ fn is_block_tag_for_flow(tag: str) -> bool {
     match tag {
         "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "pre" | "blockquote" | "ul" | "ol"
         | "table" | "figure" | "figcaption" | "hr" | "div" | "section" | "article" | "main"
-        | "header" | "dl" | "dt" | "dd" | "details" | "summary" | "address" => true,
+        | "header" | "dl" | "dt" | "dd" | "details" | "summary" | "address"
+        | "html" | "body" => true,
         _ => false,
     }
 }
@@ -694,7 +696,7 @@ fn handle_block(d: Dom, node: u64, mut st: RenderState) {
             return
         }
     }
-    if tag == "div" || tag == "section" || tag == "article" || tag == "main" || tag == "header" || tag == "address" || tag == "details" {
+    if tag == "div" || tag == "section" || tag == "article" || tag == "main" || tag == "header" || tag == "address" || tag == "details" || tag == "html" || tag == "body" {
         collect_flow(d, node, mut st)
         return
     }
@@ -1775,7 +1777,7 @@ fn text_block(d: Dom, node: u64, mut st: TextOut) {
             return
         }
     }
-    if tag == "div" || tag == "section" || tag == "article" || tag == "main" || tag == "header" || tag == "address" || tag == "details" || tag == "blockquote" {
+    if tag == "div" || tag == "section" || tag == "article" || tag == "main" || tag == "header" || tag == "address" || tag == "details" || tag == "blockquote" || tag == "html" || tag == "body" {
         text_flow(d, node, mut st)
         return
     }

@@ -5,4 +5,5 @@ Package {
     entry: "webxtract.main"
     caps: [.Fs, .Stdio, .Env, .Clock]
     test_caps: [.Fs, .Stdio, .Env, .Clock]
+    ffi: Ffi { symbols: ["wx_*"] }
 }

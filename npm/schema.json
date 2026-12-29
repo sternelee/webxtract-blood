@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.org/webxtract-blood/schema.json",
+  "title": "webxtract-blood extraction result",
+  "type": "object",
+  "required": [
+    "modelVersion",
+    "isArticle",
+    "isArticleConfidence",
+    "title",
+    "publishedAt",
+    "authors",
+    "description",
+    "domain",
+    "favicon",
+    "language",
+    "image",
+    "wordCount",
+    "extractorType",
+    "images",
+    "embeds",
+    "charts",
+    "equations",
+    "codeBlocks",
+    "footnotes",
+    "parseTime"
+  ],
+  "properties": {
+    "modelVersion": { "type": "string" },
+    "isArticle": { "type": "boolean" },
+    "isArticleConfidence": { "type": "number" },
+    "title": { "type": ["string", "null"] },
+    "titleConfidence": { "type": "number" },
+    "publishedAt": { "type": ["string", "null"] },
+    "publishedAtRaw": { "type": ["string", "null"] },
+    "publishedAtConfidence": { "type": "number" },
+    "authors": { "type": "array", "items": { "type": "string" } },
+    "authorConfidences": { "type": "array", "items": { "type": "number" } },
+    "authorPresence": { "type": "number" },
+    "bylineConfidence": { "type": "number" },
+    "bodyBlockIds": { "type": "array", "items": { "type": "integer" } },
+    "bodyText": { "type": ["string", "null"] },
+    "bodyConfidence": { "type": "number" },
+    "description": { "type": "string" },
+    "domain": { "type": "string" },
+    "favicon": { "type": "string" },
+    "language": { "type": "string" },
+    "published": { "type": ["string", "null"] },
+    "author": { "type": ["string", "null"] },
+    "site": { "type": "string" },
+    "schemaOrgData": { "type": "array", "items": { "type": "object" } },
+    "metaTags": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "property", "content"],
+        "properties": {
+          "name": { "type": ["string", "null"] },
+          "property": { "type": ["string", "null"] },
+          "content": { "type": "string" }
+        }
+      }
+    },
+    "image": { "type": ["string", "null"] },
+    "wordCount": { "type": "integer", "minimum": 0 },
+    "extractorType": { "enum": ["article", "document"] },
+    "images": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["src", "alt"],
+        "properties": {
+          "src": { "type": "string" },
+          "alt": { "type": "string" }
+        }
+      }
+    },
+    "embeds": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["src"],
+        "properties": { "src": { "type": "string" } }
+      }
+    },
+    "charts": { "type": "array" },
+    "equations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["latex", "display"],
+        "properties": {
+          "latex": { "type": "string" },
+          "display": { "type": "boolean" }
+        }
+      }
+    },
+    "codeBlocks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["language", "code"],
+        "properties": {
+          "language": { "type": "string" },
+          "code": { "type": "string" }
+        }
+      }
+    },
+    "footnotes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["number", "text", "markdown"],
+        "properties": {
+          "number": { "type": "integer" },
+          "text": { "type": "string" },
+          "markdown": { "type": "string" }
+        }
+      }
+    },
+    "html": { "type": ["string", "null"] },
+    "markdown": { "type": ["string", "null"] },
+    "parseTime": { "type": "integer", "minimum": 0 }
+  }
+}

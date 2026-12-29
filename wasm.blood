@@ -1,0 +1,72 @@
+namespace webxtract
+
+/// ABI version for the npm wrapper. Bump only on breaking ABI changes.
+pub const ABI_VERSION: u32 = 1u32
+
+const FLAG_TEXT: u32 = 1u32
+const FLAG_MARKDOWN: u32 = 2u32
+const FLAG_HTML: u32 = 4u32
+const FLAG_FRONTMATTER: u32 = 8u32
+
+/// Convert a wasm byte slice to an owned UTF-8 string, or None when invalid.
+priv fn bytes_to_str(b: [u8]) -> Option<str> {
+    try { Option.Some(std.bytes.to_str(b)?) } catch { std.Malformed { .. } => Option.None }
+}
+
+priv fn build_payload(html_bytes: [u8], url_bytes: [u8], flags: u32) -> str {
+    let html_opt: Option<str> = bytes_to_str(html_bytes)
+    if html_opt is .None { return "err:invalidUtf8:HTML is not valid UTF-8" }
+    let html: str = match html_opt { .Some(v) => v, .None => return "err:invalidUtf8:HTML is not valid UTF-8" }
+    let url: Option<str> = if url_bytes.len > 0u64 {
+        bytes_to_str(url_bytes)
+    } else {
+        .None
+    }
+    let opts: ExtractOptions = ExtractOptions {
+        want_text: (flags & FLAG_TEXT) != 0u32,
+        want_markdown: (flags & FLAG_MARKDOWN) != 0u32,
+        want_html: (flags & FLAG_HTML) != 0u32,
+        frontmatter: (flags & FLAG_FRONTMATTER) != 0u32,
+        url,
+    }
+    try {
+        let res: ExtractionResult = extract_html(html, opts)?
+        let json: str = to_json(res)
+        let payload: str = "ok:"
+        std.text.push(mut payload, json)
+        payload
+    } catch {
+        ExtractError.EmptyInput => "err:emptyInput:html is empty",
+        ExtractError.TooLarge => "err:inputTooLarge:HTML exceeds 10 MB",
+        ExtractError.NotHtml => "err:parseError:HTML has no usable DOM elements",
+        ExtractError.BadOption { message } => "err:badOption:${message}",
+    }
+}
+
+/// Extract HTML to a prefixed UTF-8 payload (`ok:<json>` or `err:<code>:<message>`).
+/// Writes into `out` when it is large enough and always returns the full byte length.
+@export("wx_extract")
+pub fn wx_extract(html: [u8], url: [u8], flags: u32, mut out: [u8]) -> u64 {
+    let payload: str = build_payload(html, url, flags)
+    let bytes: [u8] = payload
+    let needed: u64 = bytes.len
+    if out.len >= needed {
+        let _ = std.slice.copy_bytes(mut out, bytes)
+    }
+    needed
+}
+
+/// ABI version probe.
+@export("wx_abi_version")
+pub fn wx_abi_version() -> u32 { ABI_VERSION }
+
+/// Keep-alive anchor so the cdylib retains the extraction closure.
+@export("wx_root")
+pub fn wasm_root(flag: u32) -> u32 {
+    if flag == 0x5758_4231u32 {
+        let html: [u8] = b"<p>x</p>"
+        let url: [u8] = b""
+        let _ = build_payload(html, url, 1u32)
+    }
+    ABI_VERSION
+}

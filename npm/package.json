@@ -1,0 +1,56 @@
+{
+  "name": "webxtract-blood",
+  "version": "0.1.0",
+  "description": "Pure-Blood HTML article extractor compiled to WebAssembly: metadata, text, Markdown and cleaned HTML. API compatible with webxtract.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "browser": "./dist/browser.js",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "browser": "./dist/browser.js",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./batch": {
+      "types": "./dist/batch.d.ts",
+      "browser": "./dist/batch-browser.js",
+      "import": "./dist/batch.js",
+      "default": "./dist/batch.js"
+    },
+    "./schema.json": "./schema.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "schema.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "prepack": "node build.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "keywords": [
+    "html",
+    "article-extractor",
+    "readability",
+    "content-extraction",
+    "scraping",
+    "markdown",
+    "html-to-markdown",
+    "webassembly",
+    "blood"
+  ]
+}

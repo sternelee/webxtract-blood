@@ -221,12 +221,10 @@ pub fn extract_metadata(d: Dom, url: Option<str>) -> MetaInfo {
             let key: str = if prop.len() > 0 { prop } else if name.len() > 0 { name } else { itemprop }
             let lo: str = std.text.ascii_lower_str(key)
             if lo.len() > 0 && content.len() > 0 {
-                // Record the meta tag for output.
-                let mt: str = "{\"name\":"
-                std.text.push(mut mt, json_quote(key))
-                std.text.push(mut mt, ",\"content\":")
-                std.text.push(mut mt, json_quote(content))
-                std.text.push(mut mt, "}")
+                // Record the meta tag for output (name/property/content per webxtract).
+                let nm: str = if name.len() > 0 { json_quote(name) } else if itemprop.len() > 0 { json_quote(itemprop) } else { "null" }
+                let pr: str = if prop.len() > 0 { json_quote(prop) } else { "null" }
+                let mt: str = "{\"name\":${nm},\"property\":${pr},\"content\":${json_quote(content)}}"
                 info.meta_tags.push(mt)
             }
             if lo == "og:title" || lo == "twitter:title" || lo == "og:title:title" {
