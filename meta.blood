@@ -117,6 +117,72 @@ priv fn has_yearish(s: str) -> bool {
     false
 }
 
+priv fn is_word_bound_char(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+priv fn scan_for_exact_token(s: view str, tok: str) -> bool {
+    let n: u64 = s.len()
+    let m: u64 = tok.len()
+    if m == 0u64 || m > n { return false }
+    let i: u64 = 0u64
+    while i + m <= n {
+        if matches_ci_at(s, i, tok) {
+            let pre_ok: bool = i == 0u64 || !is_word_bound_char(s.byte(i - 1u64))
+            let post_ok: bool = i + m == n || !is_word_bound_char(s.byte(i + m))
+            if pre_ok && post_ok { return true }
+        }
+        i += 1u64
+    }
+    false
+}
+
+priv fn has_byline_token(cls: str, id: str) -> bool {
+    scan_for_exact_token(cls, "byline") || scan_for_exact_token(id, "byline")
+        || scan_for_exact_token(cls, "author") || scan_for_exact_token(id, "author")
+        || scan_for_exact_token(cls, "writer") || scan_for_exact_token(id, "writer")
+        || scan_for_exact_token(cls, "credit") || scan_for_exact_token(id, "credit")
+}
+
+priv fn in_boilerplate(d: Dom, node: u64) -> bool {
+    let cur: u64 = node
+    while cur > 1u64 {
+        let tag: str = d.nodes[cur].tag
+        if tag == "nav" || tag == "footer" || tag == "aside" || tag == "form" || tag == "figure" || tag == "figcaption" || tag == "blockquote" {
+            return true
+        }
+        let cls: str = Dom.class_text(d, cur)
+        let id: str = Dom.id_text(d, cur)
+        if scan_for_exact_token(cls, "comment") || scan_for_exact_token(cls, "comments")
+            || scan_for_exact_token(cls, "disqus") || scan_for_exact_token(cls, "sidebar")
+            || scan_for_exact_token(cls, "form") || scan_for_exact_token(cls, "related")
+            || scan_for_exact_token(cls, "promo") || scan_for_exact_token(cls, "newsletter")
+            || scan_for_exact_token(cls, "subscribe")
+            || scan_for_exact_token(id, "comment") || scan_for_exact_token(id, "comments")
+            || scan_for_exact_token(id, "sidebar") || scan_for_exact_token(id, "disqus") {
+            return true
+        }
+        cur = d.nodes[cur].parent
+    }
+    false
+}
+
+priv fn in_citation_section(d: Dom, node: u64) -> bool {
+    let cur: u64 = node
+    while cur > 1u64 {
+        let cls: str = Dom.class_text(d, cur)
+        let id: str = Dom.id_text(d, cur)
+        if contains_ci(cls, "bibliography") || contains_ci(cls, "reference")
+            || contains_ci(cls, "citation") || contains_ci(cls, "reflist") || contains_ci(cls, "ltx_bib")
+            || contains_ci(id, "bibliography") || contains_ci(id, "reference")
+            || contains_ci(id, "citation") || contains_ci(id, "reflist") || contains_ci(id, "ltx_bib") {
+            return true
+        }
+        cur = d.nodes[cur].parent
+    }
+    false
+}
+
 /// Extract metadata from a parsed document and optional source URL.
 pub fn extract_metadata(d: Dom, url: Option<str>) -> MetaInfo {
     let info: MetaInfo = MetaInfo.new()
@@ -241,10 +307,7 @@ pub fn extract_metadata(d: Dom, url: Option<str>) -> MetaInfo {
             let cls: str = Dom.class_text(d, i)
             let id: str = Dom.id_text(d, i)
             if cls.len() > 0u64 || id.len() > 0u64 {
-                if contains_ci(cls, "byline") || contains_ci(id, "byline")
-                    || contains_ci(cls, "author") || contains_ci(id, "author")
-                    || contains_ci(cls, "writer") || contains_ci(id, "writer")
-                    || contains_ci(cls, "credit") || contains_ci(id, "credit") {
+                if has_byline_token(cls, id) && !in_boilerplate(d, i) {
                     let t: str = collapse_ws(text_content(d, i))
                     if t.len() > 0 && t.len() < 120 {
                         add_byline_authors(mut info, t, 2u64)
@@ -281,15 +344,24 @@ pub fn extract_metadata(d: Dom, url: Option<str>) -> MetaInfo {
             .None => {},
         }
     }
-    // Title precedence: og/twitter, h1, <title> stripped, JSON-LD headline.
+    // Title precedence: stripped og/twitter, visible h1, stripped <title>, JSON-LD.
     let chosen_title: Option<str> = .None
     if og_title is .Some(t) {
-        if t.len() > 0 { chosen_title = .Some(t.clone()) }
+        let cleaned: str = strip_site_name(t.clone(), og_site, info.domain)
+        if cleaned.len() > 0 { chosen_title = .Some(cleaned) }
     }
     if chosen_title is .None && tw_title is .Some(t) {
-        if t.len() > 0 { chosen_title = .Some(t.clone()) }
+        let cleaned: str = strip_site_name(t.clone(), og_site, info.domain)
+        if cleaned.len() > 0 { chosen_title = .Some(cleaned) }
     }
-    if chosen_title is .None && h1_text.len() > 0 { chosen_title = .Some(h1_text.clone()) }
+    if chosen_title is .None && h1_text.len() > 0 {
+        chosen_title = .Some(strip_site_name(h1_text, og_site, info.domain))
+    }
+    if chosen_title is .Some(ct) {
+        if h1_text.len() > 0u64 && h1_text.len() < ct.len() && ct.contains(h1_text) {
+            chosen_title = .Some(h1_text.clone())
+        }
+    }
     if chosen_title is .None && title_tag.len() > 0 {
         chosen_title = .Some(strip_site_name(title_tag, og_site, info.domain))
     }
@@ -316,7 +388,7 @@ pub fn extract_metadata(d: Dom, url: Option<str>) -> MetaInfo {
         let count2: u64 = d.nodes.len()
         let ni: u64 = 1u64
         while ni < count2 && info.published_at is .None {
-            if d.nodes[ni].tag == "" && within_node(d, ni, container) {
+            if d.nodes[ni].tag == "" && within_node(d, ni, container) && !in_citation_section(d, ni) {
                 let txt: str = d.nodes[ni].text
                 if has_yearish(txt) {
                     match scan_date(txt) {
@@ -442,10 +514,21 @@ pub fn clean_author(raw: str) -> str {
 pub fn valid_author(s: str) -> bool {
     if s.len() < 2 || s.len() > 80 { return false }
     if s.starts_with("http") || s.starts_with("/") || s.contains("://") { return false }
-    if s.contains("<") || s.contains(">") { return false }
+    if s.contains("<") || s.contains(">") || s.contains("@") || s.contains(":") { return false }
+    if contains_ci(s, "affiliation") || contains_ci(s, "university") || contains_ci(s, "institute") {
+        return false
+    }
+    let n: u64 = s.len()
+    let i: u64 = 0u64
+    while i < n {
+        let b: u8 = s.byte(i)
+        if b >= '0' && b <= '9' { return false }
+        i += 1u64
+    }
     // Reject labels that are clearly not names.
     let lo: str = std.text.ascii_lower_str(s)
-    if lo == "admin" || lo == "administrator" || lo == "editor" || lo == "staff" || lo == "unknown" || lo == "anonymous" {
+    if lo == "admin" || lo == "administrator" || lo == "editor" || lo == "staff" || lo == "unknown" || lo == "anonymous"
+        || lo == "author" || lo == "name" || lo == "your name" || lo == "name *" || lo == "written by" {
         return false
     }
     true
@@ -674,6 +757,20 @@ fn parse_iso_at(s: str, at: u64, exact: bool) -> Option<DateMatch> {
         if tail != 'T' && tail != 't' && tail != ' ' { return .None }
     }
     if !valid_ymd(y, mo, day) { return .None }
+    if !exact {
+        if at > 0u64 {
+            let pb: u8 = s.byte(at - 1u64)
+            if (pb >= '0' && pb <= '9') || (pb >= 'a' && pb <= 'z') || (pb >= 'A' && pb <= 'Z') || pb == '-' {
+                return .None
+            }
+        }
+        if j < n {
+            let nb: u8 = s.byte(j)
+            if (nb >= '0' && nb <= '9') || (nb >= 'a' && nb <= 'z') || (nb >= 'A' && nb <= 'Z') || nb == '-' {
+                return .None
+            }
+        }
+    }
     let iso: str = make_iso(y, mo, day)
     if exact { return .Some(DateMatch { iso, raw: s.clone() }) }
     let v: view str = s[at..j]
@@ -749,12 +846,17 @@ fn scan_chinese(s: str) -> Option<DateMatch> {
     let yi: u64 = match try_find(s, "月") { .Some(v) => v, .None => return .None }
     let di: u64 = match try_find(s, "日") { .Some(v) => v, .None => return .None }
     if !(yi > ni && di > yi) { return .None }
-    let ys: i64 = if ni >= 4u64 { (ni - 4u64).to_i64() } else { 0i64 }
-    let y: i64 = match parse_digits_i(s[ys.to_u64()..ni]) { .Some(v) => v, .None => return .None }
+    let ys: u64 = ni
+    while ys > 0u64 {
+        let b0: u8 = s.byte(ys - 1u64)
+        if b0 >= '0' && b0 <= '9' { ys -= 1u64 } else { break }
+    }
+    if ys == ni { return .None }
+    let y: i64 = match parse_digits_i(s[ys..ni]) { .Some(v) => v, .None => return .None }
     let m: u64 = match parse_digits_u(s[ni + 3 .. yi]) { .Some(v) => v, .None => return .None }
     let d: u64 = match parse_digits_u(s[yi + 3 .. di]) { .Some(v) => v, .None => return .None }
     if !valid_ymd(y, m, d) { return .None }
-    let v: view str = s[ys.to_u64() .. di + 3]
+    let v: view str = s[ys .. di + 3]
     .Some(DateMatch { iso: make_iso(y, m, d), raw: v.to_owned() })
 }
 
@@ -1221,11 +1323,15 @@ fn ingest_json_ld(mut info: MetaInfo, raw: str) {
         match find_key_from(raw, "author", at) {
             .Some(pos) => {
                 let after: u64 = pos + 8u64
-                match json_name_near(raw, after) {
-                    .Some(name) => {
-                        if !json_vec_has(info.json_ld_authors, name) { info.json_ld_authors.push(name) }
-                    },
-                    .None => {},
+                let obj: str = surrounding_object(raw, pos)
+                let lo_obj: str = std.text.ascii_lower_str(obj)
+                if !lo_obj.contains("review") && !lo_obj.contains("comment") && !lo_obj.contains("\"@type\":\"reply\"") {
+                    match json_name_near(raw, after) {
+                        .Some(name) => {
+                            if !json_vec_has(info.json_ld_authors, name) { info.json_ld_authors.push(name) }
+                        },
+                        .None => {},
+                    }
                 }
                 at = after
             },
@@ -1308,7 +1414,7 @@ fn matches_key_at(raw: str, quote_at: u64, key: str) -> bool {
     let k: u64 = key.len()
     if quote_at + k + 2u64 > n { return false }
     if raw.byte(quote_at) != '"' || raw.byte(quote_at + k + 1u64) != '"' { return false }
-    std.text.eq_ignore_ascii_case(raw[quote_at + 1u64 .. quote_at + 1u64 + k], key)
+    matches_ci_at(raw, quote_at + 1u64, key)
 }
 
 fn read_json_string(raw: str, quote_at: u64) -> Option<str> {
@@ -1330,7 +1436,7 @@ fn read_json_string(raw: str, quote_at: u64) -> Option<str> {
             else if e == '\\' { std.text.push_byte(mut out, '\\') }
             else if e == '/' { std.text.push_byte(mut out, '/') }
             else if e == 'u' && i + 4u64 < n {
-                let cp: u32 = parse_hex4(raw[i + 1u64 .. i + 5u64]) ?? 0u32
+                let cp: u32 = parse_hex4_at(raw, i + 1u64) ?? 0u32
                 if cp > 0u32 {
                     std.text.push_scalar(mut out, cp)
                 }
@@ -1352,12 +1458,12 @@ fn read_json_string(raw: str, quote_at: u64) -> Option<str> {
     .None
 }
 
-fn parse_hex4(s: str) -> Option<u32> {
-    if s.len() != 4u64 { return .None }
+fn parse_hex4_at(raw: str, at: u64) -> Option<u32> {
+    if at + 4u64 > raw.len() { return .None }
     let v: u32 = 0u32
     let i: u64 = 0u64
-    while i < s.len() {
-        let b: u8 = s.byte(i)
+    while i < 4u64 {
+        let b: u8 = raw.byte(at + i)
         let d: u32 = if b >= '0' && b <= '9' { (b - '0').to_u32() }
             else if b >= 'a' && b <= 'f' { (b - 'a').to_u32() + 10u32 }
             else if b >= 'A' && b <= 'F' { (b - 'A').to_u32() + 10u32 }

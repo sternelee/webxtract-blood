@@ -175,7 +175,18 @@ priv fn classify_hint_token(tok: view str, mut h: HintInfo) {
         || str_eq_ci(tok, "related") || str_eq_ci(tok, "share") || str_eq_ci(tok, "sharing")
         || str_eq_ci(tok, "social") || str_eq_ci(tok, "promo") || str_eq_ci(tok, "banner")
         || str_eq_ci(tok, "newsletter") || str_eq_ci(tok, "subscribe") || str_eq_ci(tok, "cookie")
-        || str_eq_ci(tok, "breadcrumb") || str_eq_ci(tok, "pagination") {
+        || str_eq_ci(tok, "breadcrumb") || str_eq_ci(tok, "pagination")
+        || str_eq_ci(tok, "lang") || str_eq_ci(tok, "language") || str_eq_ci(tok, "portlet")
+        || str_eq_ci(tok, "dropdown") || str_eq_ci(tok, "editsection") || str_eq_ci(tok, "interlanguage")
+        || str_eq_ci(tok, "shortdescription") || str_eq_ci(tok, "noprint") || str_eq_ci(tok, "noexcerpt")
+        || str_eq_ci(tok, "nomobile") || str_eq_ci(tok, "searchaux") || str_eq_ci(tok, "sitesub")
+        || str_eq_ci(tok, "catlinks") || str_eq_ci(tok, "printfooter") || str_eq_ci(tok, "toc")
+        || str_eq_ci(tok, "vector") || str_eq_ci(tok, "navbox") || str_eq_ci(tok, "jump")
+        || str_eq_ci(tok, "author") || str_eq_ci(tok, "authors") || str_eq_ci(tok, "affiliation")
+        || str_eq_ci(tok, "notes") || str_eq_ci(tok, "creator") || str_eq_ci(tok, "personname")
+        || str_eq_ci(tok, "eyebrow") || str_eq_ci(tok, "meta") || str_eq_ci(tok, "category")
+        || str_eq_ci(tok, "categories") || str_eq_ci(tok, "tags") || str_eq_ci(tok, "tag")
+        || str_eq_ci(tok, "date") || str_eq_ci(tok, "posted") || str_eq_ci(tok, "updated") {
         h.negative = true
         h.strong_negative = true
         return
@@ -193,13 +204,13 @@ priv fn scan_hint_part(mut h: HintInfo, s: view str) {
     while i < n {
         while i < n {
             let b: u8 = s.byte(i)
-            if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' { break }
+            if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') { break }
             i += 1u64
         }
         let start: u64 = i
         while i < n {
             let b: u8 = s.byte(i)
-            if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_') { break }
+            if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')) { break }
             i += 1u64
         }
         if i > start {
@@ -226,7 +237,7 @@ fn has_token_word_ci(s: str, tok: str) -> bool {
     if m == 0u64 || m > n { return false }
     let i: u64 = 0u64
     while i + m <= n {
-        if std.text.eq_ignore_ascii_case(s[i..i + m], tok) {
+        if matches_ci_at(s, i, tok) {
             let pre_ok: bool = i == 0u64 || !is_word_char(s.byte(i - 1u64))
             let post_ok: bool = i + m == n || !is_word_char(s.byte(i + m))
             if pre_ok && post_ok { return true }
@@ -287,7 +298,9 @@ fn node_skipped(d: Dom, node: u64) -> bool {
     let id: str = Dom.id_text(d, node)
     if cls.len() == 0u64 && id.len() == 0u64 { return false }
     let hi: HintInfo = hint_info(cls, id)
-    if hi.strong_negative { return true }
+    if hi.strong_negative {
+        if tag != "body" && tag != "html" && tag != "article" && tag != "main" { return true }
+    }
     if hi.negative && !hi.positive {
         // Never skip the main document containers just because a wrapper class
         // mentions a sidebar/ad; candidates inside can still stand on their own.
@@ -627,9 +640,9 @@ fn fn_section(d: Dom, node: u64) -> bool {
 
 fn flush_inline(mut st: RenderState, mut md: str, mut html: str, mut text: str) {
     let t: str = collapse_ws(text)
-    if t.len() == 0 { return }
     let m: str = normalize_inline_spaces(md, false)
     let h: str = trim_html(html)
+    if t.len() == 0 && m.len() == 0 && h.len() == 0 { return }
     let block: Block = Block { kind: "paragraph", text: t, markdown: m, html: if h.len() > 0 { "<p>$h</p>" } else { "" } }
     st.blocks.push(block)
     md = ""
@@ -1308,8 +1321,6 @@ fn render_inline(d: Dom, node: u64, mut st: RenderState, mut md: str, mut html: 
                 if md.len() > 0 && !out_has_space(md) { std.text.push_byte(mut md, ' ') }
                 std.text.push(mut md, "[$label]($out)")
                 std.text.push(mut html, "<a href=\"${html_escape_attr(out)}\">$label</a>")
-                if text.len() > 0 && !out_has_space(text) { std.text.push_byte(mut text, ' ') }
-                std.text.push(mut text, label)
             },
             .None => {},
         }

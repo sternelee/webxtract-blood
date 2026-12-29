@@ -255,13 +255,18 @@ priv fn lower_ascii(v: view str) -> str {
     }
     if !has_upper { return v.to_owned() }
     let out: str = std.text.with_capacity(n)
-    for i2 in 0..n {
+    let i2: u64 = 0u64
+    while i2 < n {
         let b: u8 = v.byte(i2)
-        let lb: u8 = if b >= 'A' && b <= 'Z' { b + 32u8 } else { b }
-        if lb < 128u8 {
+        if b < 128u8 {
+            let lb: u8 = if b >= 'A' && b <= 'Z' { b + 32u8 } else { b }
             std.text.push_byte(mut out, lb)
+            i2 += 1u64
         } else {
-            std.text.push(mut out, v[i2..i2 + 1])
+            let step: u64 = utf8_step(v, i2)
+            let part: view str = v[i2..i2 + step]
+            std.text.push(mut out, part)
+            i2 += step
         }
     }
     out

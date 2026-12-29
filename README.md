@@ -21,7 +21,7 @@ A pure-Blood reimplementation of [webxtract](../webxtract): extract article meta
 | `extract.blood` | `ExtractOptions`, `ExtractionResult`, `extract_html`, `extract_many` |
 | `jsonout.blood` | compact JSON serialization of results |
 | `main.blood` | CLI, stdin/file input, batch JSON-lines, `bench` subcommand |
-| `tests.blood`, `html_tests.blood` | 24 Blood tests covering parsing, metadata, dates, rich output, footnotes, base URLs, frontmatter, batch, validation |
+| `tests.blood`, `html_tests.blood` | 28 Blood tests covering parsing, metadata, dates, rich output, footnotes, base URLs, UTF-8 boundaries, frontmatter, batch, validation |
 | `bench/` | Node comparison harness (`orig.mjs`) and `bench.sh` |
 | `fixtures/` | benchmark fixture corpus and sample article |
 
@@ -138,9 +138,9 @@ Measured on macOS arm64, release Blood build vs original Node bundle (`packages/
 
 | Formats | Original Node | Blood | Speedup |
 | --- | ---: | ---: | ---: |
-| `text` | 294.7 µs/page (3,393 pages/s) | **39 µs/page** (25,442 pages/s) | **~7.6×** |
-| `markdown` | 511.2 µs/page (1,956 pages/s) | **55 µs/page** (17,959 pages/s) | **~9.3×** |
-| `text,markdown,html` | 558.0 µs/page (1,792 pages/s) | **59 µs/page** (16,700 pages/s) | **~9.5×** |
+| `text` | 248.4 µs/page (4,027 pages/s) | **40 µs/page** (24,457 pages/s) | **~6.2×** |
+| `markdown` | 471.5 µs/page (2,121 pages/s) | **59 µs/page** (16,929 pages/s) | **~8.0×** |
+| `text,markdown,html` | 525.5 µs/page (1,903 pages/s) | **60 µs/page** (16,629 pages/s) | **~8.8×** |
 
 Timer includes parsing, extraction and requested format rendering inside a warm process; file reads and measurement are outside the timer for both implementations.
 

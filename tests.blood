@@ -329,3 +329,43 @@ test "og:type product marks a page non-article without JSON-LD" {
     let r = extract_html(html, ExtractOptions.new())?
     assert !r.is_article
 }
+
+test "case-insensitive helpers stay safe at UTF-8 boundaries" {
+    let cyr = "Самореплицирующийся космический корабль"
+    assert !contains_ci(cyr, "space")
+    assert contains_ci("Привет Author", "author")
+    assert starts_with_ci("Привет мир", "привет") == false
+    assert ends_with_ci("Привет Author", "author")
+    assert matches_ci_at("Привет Author", 13u64, "author")
+    assert !contains_ci(cyr, "корабль") == false
+}
+
+test "embeds without plain text still render markdown/html" {
+    let html = "<article><h1>Embed</h1><p>First paragraph that is long enough to score well here.</p><iframe src=\"https://www.youtube.com/embed/abc123\"></iframe><p>Second paragraph that is also long enough to score.</p></article>"
+    let opts = ExtractOptions.new()
+    opts.url = .Some("https://example.org/post/")
+    opts.want_text = true
+    opts.want_markdown = true
+    opts.want_html = true
+    let r = extract_html(html, opts)?
+    assert r.embeds.len() == 1u64
+    let md = r.markdown ?? ""
+    assert md.contains("[YouTube](https://www.youtube.com/watch?v=abc123)")
+    let t = r.body_text ?? ""
+    assert !t.contains("YouTube")
+    let h = r.html ?? ""
+    assert h.contains("<a href=\"https://www.youtube.com/watch?v=abc123\">YouTube</a>")
+}
+
+test "ISO date patterns inside identifiers and citation sections are ignored" {
+    let html = "<article><h1>Model</h1><p>We compare gpt-4o-2024-11-20 on this benchmark.</p><p>Second paragraph that is long enough to score well here.</p><section class=\"bibliography\"><p>Some Paper, 12 August 2024.</p></section></article>"
+    let r = extract_html(html, ExtractOptions.new())?
+    assert r.published_at is .None
+}
+
+test "JSON-LD review authors do not pollute article authors" {
+    let ld = "{\"@graph\":[{\"@type\":\"Article\",\"headline\":\"Recipe\",\"author\":{\"@type\":\"Person\",\"name\":\"Real Writer\"}},{\"@type\":\"Review\",\"reviewBody\":\"Nice\",\"author\":{\"@type\":\"Person\",\"name\":\"Commenter\"}}]}"
+    let html = "<script type=\"application/ld+json\">$ld</script><article><h1>Recipe</h1><p>First paragraph that is long enough to score well here.</p><p>Second paragraph that is also long enough to score well.</p></article>"
+    let r = extract_html(html, ExtractOptions.new())?
+    assert r.authors.len() == 1u64 && r.authors[0] == "Real Writer"
+}
