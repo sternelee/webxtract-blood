@@ -3,8 +3,9 @@
 //   2. refresh the copied schema/license
 //   3. verify the npm name/version matches the compiled modelVersion
 //
-// Requires a Blood toolchain on PATH (or BLOOD=/path/to/blood) and wasm-ld
-// (or BLOOD_WASM_LD=/path/to/wasm-ld). On macOS: `brew install llvm lld`.
+// Rebuilding requires a Blood toolchain (BLOOD=/path or blood on PATH) and wasm-ld
+// (BLOOD_WASM_LD=/path or wasm-ld on PATH). On macOS: `brew install llvm lld`.
+// Publishing/packing without a toolchain reuses the checked-in prebuilt wasm.
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
@@ -18,11 +19,14 @@ const dist = resolve(here, "dist");
 const pkg = JSON.parse(readFileSync(resolve(here, "package.json"), "utf8"));
 const expectedVersion = `${pkg.name}-${pkg.version}`;
 
-const metaSource = readFileSync(resolve(root, "meta.blood"), "utf8");
-if (!metaSource.includes(`MODEL_VERSION: str = "${expectedVersion}"`)) {
-  throw new Error(
-    `meta.blood MODEL_VERSION must be "${expectedVersion}" to match package.json (${pkg.name}@${pkg.version})`,
-  );
+const metaPath = resolve(root, "meta.blood");
+if (existsSync(metaPath)) {
+  const metaSource = readFileSync(metaPath, "utf8");
+  if (!metaSource.includes(`MODEL_VERSION: str = "${expectedVersion}"`)) {
+    throw new Error(
+      `meta.blood MODEL_VERSION must be "${expectedVersion}" to match package.json (${pkg.name}@${pkg.version})`,
+    );
+  }
 }
 const coreSource = readFileSync(resolve(dist, "core.js"), "utf8");
 if (!coreSource.includes(`MODEL_VERSION = "${expectedVersion}"`)) {
@@ -30,7 +34,9 @@ if (!coreSource.includes(`MODEL_VERSION = "${expectedVersion}"`)) {
 }
 
 function findWasmLd() {
-  if (process.env.BLOOD_WASM_LD) return process.env.BLOOD_WASM_LD;
+  if (process.env.BLOOD_WASM_LD) {
+    return existsSync(process.env.BLOOD_WASM_LD) ? process.env.BLOOD_WASM_LD : null;
+  }
   const which = spawnSync("which", ["wasm-ld"], { encoding: "utf8" });
   if (which.status === 0 && which.stdout.trim()) return which.stdout.trim();
   const candidates = [
@@ -64,41 +70,70 @@ function findWasmLd() {
   return null;
 }
 
+function findBlood() {
+  if (process.env.BLOOD) {
+    return existsSync(process.env.BLOOD) ? process.env.BLOOD : null;
+  }
+  const which = spawnSync("which", ["blood"], { encoding: "utf8" });
+  if (which.status === 0 && which.stdout.trim()) return which.stdout.trim();
+  const home = process.env.HOME || "";
+  const candidates = [
+    home && join(home, ".blood", "bin", "blood"),
+    home && join(home, ".local", "blood", "blood"),
+    home && join(home, ".local", "blood", "blood"),
+    "/opt/homebrew/bin/blood",
+    "/usr/local/bin/blood",
+  ];
+  for (const candidate of candidates) {
+    if (candidate && existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
 const wasmLd = findWasmLd();
-if (!wasmLd) {
+const blood = findBlood();
+const wasmOut = resolve(dist, "webxtract.wasm");
+const schemaSrc = resolve(root, "schema.json");
+const licenseSrc = resolve(root, "LICENSE");
+
+if (blood && wasmLd) {
+  mkdirSync(dist, { recursive: true });
+  execFileSync(
+    blood,
+    [
+      "build",
+      "webxtract.wasm_root",
+      "--target",
+      "wasm32-unknown-unknown",
+      "--emit",
+      "cdylib",
+      "--opt",
+      "z",
+      "-o",
+      wasmOut,
+    ],
+    {
+      cwd: root,
+      stdio: "inherit",
+      env: { ...process.env, BLOOD_WASM_LD: wasmLd },
+    },
+  );
+} else if (existsSync(wasmOut) && statSync(wasmOut).size > 0) {
+  console.log(
+    `toolchain unavailable (${!blood ? "blood missing" : "wasm-ld missing"}); using existing prebuilt ${wasmOut}`,
+  );
+} else {
   throw new Error(
-    "wasm-ld not found. Install `lld`/`llvm` or set BLOOD_WASM_LD to the wasm-ld path.",
+    "Blood toolchain not found and dist/webxtract.wasm is missing. " +
+      "Install Blood and lld, or set BLOOD and BLOOD_WASM_LD to their paths, then run `npm run build`.",
   );
 }
-const blood = process.env.BLOOD || "blood";
-mkdirSync(dist, { recursive: true });
-const wasmOut = resolve(dist, "webxtract.wasm");
-execFileSync(
-  blood,
-  [
-    "build",
-    "webxtract.wasm_root",
-    "--target",
-    "wasm32-unknown-unknown",
-    "--emit",
-    "cdylib",
-    "--opt",
-    "z",
-    "-o",
-    wasmOut,
-  ],
-  {
-    cwd: root,
-    stdio: "inherit",
-    env: { ...process.env, BLOOD_WASM_LD: wasmLd },
-  },
-);
 
-copyFileSync(resolve(root, "schema.json"), resolve(here, "schema.json"));
-copyFileSync(resolve(root, "LICENSE"), resolve(here, "LICENSE"));
+if (existsSync(schemaSrc)) copyFileSync(schemaSrc, resolve(here, "schema.json"));
+if (existsSync(licenseSrc)) copyFileSync(licenseSrc, resolve(here, "LICENSE"));
 
 const wasmBytes = readFileSync(wasmOut);
 const gzipBytes = gzipSync(wasmBytes, { level: 9 }).length;
 console.log(
-  `built ${wasmOut}: ${statSync(wasmOut).size} B raw, ${gzipBytes} B gzip -9 (${expectedVersion})`,
+  `${blood && wasmLd ? "built" : "using"} ${wasmOut}: ${wasmBytes.length} B raw, ${gzipBytes} B gzip -9 (${expectedVersion})`,
 );

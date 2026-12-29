@@ -106,7 +106,7 @@ BLOOD_WASM_LD=/path/to/wasm-ld npm run build
 npm test
 ```
 
-`build.mjs` compiles `webxtract.wasm_root` for `wasm32-unknown-unknown` with `--emit cdylib --opt z`, verifies that the compiled `modelVersion` matches `package.json`, and refreshes `schema.json`/`LICENSE`.
+`build.mjs` compiles `webxtract.wasm_root` for `wasm32-unknown-unknown` with `--emit cdylib --opt z`, verifies that the compiled `modelVersion` matches `package.json`, and refreshes `schema.json`/`LICENSE`. If Blood or `wasm-ld` is unavailable (for example on a clean publish machine), `prepack` reuses the checked-in prebuilt `dist/webxtract.wasm` instead of failing; set `BLOOD` / `BLOOD_WASM_LD` to rebuild.
 
 ## Notes
 
