@@ -1,7 +1,7 @@
 @font-face {
   font-family: "Blood Mono";
-  src: url("./assets/fonts/BloodMono.woff2") format("woff2");
-  font-display: swap;
+  src: url("./assets/fonts/BloodMono.woff2?v=1") format("woff2");
+  font-display: block;
 }
 
 @property --drip {
@@ -100,16 +100,19 @@ h1, h2, h3, .mono, code, pre, textarea, .brand-name, .section-kicker, .eyebrow, 
 h1, h2, h3, p { margin-top: 0; }
 
 h1 {
-  margin: 0 0 2.2rem;
+  margin: 0 0 1.6rem;
+  /* Blood Mono drops land ~1.6em below the baseline; reserve that space. */
+  padding-bottom: calc(1.605em - 1px);
+  border-bottom: 1px solid var(--line);
   font-size: clamp(3rem, 7.4vw, 5.2rem);
-  line-height: 0.96;
+  line-height: 1;
   letter-spacing: -0.05em;
   font-weight: 400;
   color: var(--strong);
   font-palette: dark;
   font-feature-settings: "ss01";
-  font-variation-settings: "DRIP" var(--drip), "FALL" 0;
-  animation: bleed 3.2s cubic-bezier(0.2, 0.4, 0.3, 1) both;
+  font-variation-settings: "DRIP" var(--drip), "FALL" var(--fall);
+  animation: bleed 4s cubic-bezier(0.2, 0.4, 0.3, 1) both, fall 4.6s linear infinite;
 }
 
 .hero-line { white-space: nowrap; }
@@ -120,8 +123,13 @@ h1 {
 }
 
 @keyframes bleed {
-  from { --drip: 25; }
+  from { --drip: 40; }
   to { --drip: 100; }
+}
+
+@keyframes fall {
+  from { --fall: 0; }
+  to { --fall: 100; }
 }
 
 h2 {
@@ -729,7 +737,7 @@ pre { margin: 0; overflow: auto; }
   .topnav .nav-ext { font-size: 0; gap: 0; }
   .topnav .nav-ext svg { width: 17px; height: 17px; }
   .hero-copy, .hero-terminal, .arch-card, .code-card, .bench-card, .bench-side { min-width: 0; }
-  h1 { font-size: clamp(2.35rem, 11vw, 3.7rem); line-height: 1; letter-spacing: -0.035em; margin-bottom: 1.7rem; }
+  h1 { font-size: clamp(2.35rem, 11vw, 3.7rem); line-height: 1; letter-spacing: -0.035em; margin-bottom: 1.4rem; }
   .hero-line { white-space: nowrap; }
   .hero-actions { align-items: stretch; }
   .install { max-width: 100%; }
@@ -755,6 +763,6 @@ pre { margin: 0; overflow: auto; }
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  h1 { animation: none; --drip: 100; }
+  h1 { animation: none; --drip: 100; --fall: 30; }
   .pulse-dot, .run-dot { animation: none; }
 }
