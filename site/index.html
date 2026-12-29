@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>webxtract-blood | HTML in. Signal out.</title>
+  <meta name="description" content="Article metadata, clean text, Markdown and sanitized HTML from raw markup. A tolerant extractor written in Blood and compiled to a zero-import WebAssembly module." />
+  <meta name="theme-color" content="#0b0708" />
+  <meta property="og:title" content="webxtract-blood | HTML in. Signal out." />
+  <meta property="og:description" content="Article metadata, clean text, Markdown and sanitized HTML from raw markup. Written in Blood, compiled to WebAssembly." />
+  <meta property="og:type" content="website" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%23f5162c' d='M8 1c2 4 5 6 5 9a5 5 0 0 1-10 0c0-3 3-5 5-9z'/%3E%3C/svg%3E" />
+  <link rel="preload" href="./assets/fonts/BloodMono.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <svg class="svg-defs" aria-hidden="true" focusable="false">
+    <symbol id="i-drop" viewBox="0 0 24 24"><path d="M12 2c3 5 8 8.4 8 13a8 8 0 0 1-16 0c0-4.6 5-8 8-13Z"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="2.5" width="13" height="15" rx="1"/><path d="M4 7H3v14h12v-1"/></symbol>
+    <symbol id="i-github" viewBox="0 0 16 16"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></symbol>
+    <symbol id="i-npm" viewBox="0 0 24 24"><path d="M2 6h20v12H2zM5 9v6h3V9H5Zm4 0v6h3V9H9Zm4 0v6h3v-3h3v3h3V9h-9Z"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+  </svg>
+
+  <div class="page-noise" aria-hidden="true"></div>
+
+  <header class="topbar wrap">
+    <a class="brand" href="#top" aria-label="webxtract-blood home">
+      <span class="brand-mark"><svg aria-hidden="true"><use href="#i-drop" /></svg></span>
+      <span class="brand-name">webxtract</span><span class="brand-tag">blood</span>
+    </a>
+    <nav class="topnav" aria-label="Primary">
+      <a href="#demo">demo</a>
+      <a href="#how">how it works</a>
+      <a href="#api">api</a>
+      <a href="#benchmarks">benchmarks</a>
+      <a class="nav-ext" href="https://www.npmjs.com/package/webxtract-blood" target="_blank" rel="noreferrer"><svg aria-hidden="true"><use href="#i-npm" /></svg> npm ↗</a>
+      <a class="nav-ext" href="https://github.com/sternelee/webxtract-blood" target="_blank" rel="noreferrer"><svg aria-hidden="true"><use href="#i-github" /></svg> github ↗</a>
+    </nav>
+  </header>
+
+  <main id="top" class="wrap">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="pulse-dot"></span> blood <span class="sep">/</span> wasm32 <span class="sep">/</span> zero imports</p>
+        <h1 id="hero-title">HTML in.<br /><span class="hero-line"><span class="blood-text">Signal</span> out.</span></h1>
+        <p class="lead">Article metadata, clean text, Markdown and sanitized HTML from raw markup. One tolerant parser, written in Blood and compiled to a small WebAssembly module.</p>
+        <div class="hero-actions">
+          <button id="copy-install" class="install" type="button" aria-label="Copy npm install command">
+            <span class="prompt">$</span>
+            <span id="install-command">npm install webxtract-blood</span>
+            <svg aria-hidden="true"><use href="#i-copy" /></svg>
+            <span id="install-feedback" class="copy-feedback" role="status"></span>
+          </button>
+          <a class="button-ghost" href="#demo">Try it live <svg aria-hidden="true"><use href="#i-arrow" /></svg></a>
+        </div>
+        <dl class="hero-stats">
+          <div><dt>6–9×</dt><dd>faster than Node extractor</dd></div>
+          <div><dt>233 KB</dt><dd>gzipped wasm</dd></div>
+          <div><dt>39 µs</dt><dd>per page · text path</dd></div>
+        </dl>
+      </div>
+
+      <div class="hero-terminal" aria-label="Blood code sample">
+        <div class="terminal-bar">
+          <span class="terminal-dots"><i></i><i></i><i></i></span>
+          <span>extract.blood</span>
+          <span class="terminal-tag">native</span>
+        </div>
+        <pre class="blood-code"><code>namespace webxtract
+
+pub fn main() needs { std.sys.Fs, std.sys.Stdio }
+    fails { ExtractError, std.sys.IoError } {
+    let html = std.sys.Fs.read_text("page.html")?
+    let opts = ExtractOptions.new()
+    opts.want_markdown = true
+    opts.url = .Some("https://example.org/post/")
+
+    let page = extract_html(html, opts)?
+    std.sys.Stdio.write_out(page.markdown ?? "")?
+    0u8
+}</code></pre>
+        <div class="terminal-foot">
+          <span><span class="ok-dot"></span> wx_extract → wasm</span>
+          <span>606 KB raw · 0 imports</span>
+        </div>
+      </div>
+    </section>
+
+    <section id="demo" class="demo section-pad" aria-labelledby="demo-title">
+      <div class="section-head">
+        <div>
+          <p class="section-kicker">01 / Live demo</p>
+          <h2 id="demo-title">A real page in. Structured content out.</h2>
+        </div>
+        <p class="section-note">Everything below runs locally in your browser through the same <code>webxtract.wasm</code> shipped in the npm package. Edit the HTML and watch it re-extract.</p>
+      </div>
+
+      <div class="demo-shell">
+        <div class="demo-toolbar">
+          <div class="sample-list" role="group" aria-label="Example pages">
+            <span class="toolbar-label">try a page</span>
+            <button class="sample active" type="button" data-sample="engineering">Feature article</button>
+            <button class="sample" type="button" data-sample="docs">Docs</button>
+            <button class="sample" type="button" data-sample="newsletter">Newsletter</button>
+            <button class="sample" type="button" data-sample="chinese">中文</button>
+          </div>
+          <div class="run-state" aria-live="polite"><span id="run-dot" class="run-dot"></span><span id="run-label">loading wasm…</span></div>
+        </div>
+
+        <div class="demo-grid">
+          <section class="pane source-pane" aria-label="HTML source">
+            <header class="pane-head">
+              <span><b>SOURCE</b> · <span id="sample-name">long-news.html</span></span>
+              <span id="source-meta">—</span>
+            </header>
+            <textarea id="source" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="HTML source"></textarea>
+            <footer class="pane-foot"><span id="sample-url"></span><span class="editable-tag">editable</span></footer>
+          </section>
+
+          <section class="pane output-pane" aria-label="Extraction output">
+            <header class="pane-head output-head">
+              <div class="view-tabs" role="tablist" aria-label="Output format">
+                <button class="view-tab active" type="button" role="tab" aria-selected="true" data-view="text">Text</button>
+                <button class="view-tab" type="button" role="tab" aria-selected="false" data-view="markdown">Markdown</button>
+                <button class="view-tab" type="button" role="tab" aria-selected="false" data-view="html">HTML</button>
+                <button class="view-tab" type="button" role="tab" aria-selected="false" data-view="json">JSON</button>
+              </div>
+              <div class="output-actions">
+                <span id="parse-meta"></span>
+                <button id="copy-output" type="button" class="mini-button">Copy</button>
+              </div>
+            </header>
+            <div class="meta-chips" id="meta-chips"></div>
+            <pre id="output" tabindex="0" aria-live="polite">Waiting for WebAssembly…</pre>
+          </section>
+        </div>
+        <div id="demo-error" class="demo-error" role="alert" hidden></div>
+      </div>
+    </section>
+
+    <section class="features section-pad" aria-labelledby="features-title">
+      <div class="section-head">
+        <div>
+          <p class="section-kicker">02 / What's inside</p>
+          <h2 id="features-title">Built for pages, not toy snippets.</h2>
+        </div>
+        <p class="section-note">A complete metadata and readability pass, with a harsh vocabulary for boilerplate and a soft spot for real prose.</p>
+      </div>
+      <div class="feature-grid">
+        <article class="feature-card">
+          <span class="card-index">01</span>
+          <h3>Article intelligence</h3>
+          <p>Title, authors, publication date, description, site, language, favicon and schema data. JSON-LD graphs, meta tags, visible datelines and multilingual date formats.</p>
+        </article>
+        <article class="feature-card">
+          <span class="card-index">02</span>
+          <h3>One parser, three outputs</h3>
+          <p>Tolerant arena DOM feeds text, Markdown and sanitized HTML. Tables, lists, code blocks, images, embeds, equations and footnotes survive the trip.</p>
+        </article>
+        <article class="feature-card">
+          <span class="card-index">03</span>
+          <h3>WASM in Blood</h3>
+          <p>Compiled from Blood to a zero-import <code>wasm32</code> module. No native addons, no runtime dependencies, no C glue. Runs in Node, Bun, Deno, Workers and browsers.</p>
+        </article>
+        <article class="feature-card">
+          <span class="card-index">04</span>
+          <h3>Drop-in API</h3>
+          <p><code>extract</code> and <code>extractMany</code> match webxtract's shape: format-aware fields, typed extraction errors, frontmatter opt-in and batch worker support.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="how" class="how section-pad" aria-labelledby="how-title">
+      <div class="how-copy">
+        <p class="section-kicker">03 / Under the skin</p>
+        <h2 id="how-title">From bytes to body in four passes.</h2>
+        <ol class="steps">
+          <li><span class="step-no">01</span><div><h3>Parse</h3><p>A tolerant HTML tokenizer builds one flat arena DOM and prunes scripts, styles, SVG and navigation early. Whitespace is folded into a flag instead of allocated text nodes.</p></div></li>
+          <li><span class="step-no">02</span><div><h3>Understand</h3><p>Metadata is resolved in priority order: JSON-LD graphs, Open Graph and meta tags, visible h1/time elements, then visible datelines and author bylines.</p></div></li>
+          <li><span class="step-no">03</span><div><h3>Select</h3><p>Candidate containers are scored by prose density, link density, paragraph count, punctuation and class/id intent. A single-pass hint classifier avoids repeated scans.</p></div></li>
+          <li><span class="step-no">04</span><div><h3>Render</h3><p>One pass emits visible text, Markdown and cleaned HTML with relative URL resolution, safe link filtering and escaped captions. Text-only mode takes a lean fast path.</p></div></li>
+        </ol>
+      </div>
+      <div class="arch-card" aria-label="Extraction pipeline diagram">
+        <div class="terminal-bar"><span class="terminal-dots"><i></i><i></i><i></i></span><span>pipeline</span><span class="terminal-tag">1 pass</span></div>
+        <pre class="arch"><span class="dim">// raw input</span>
+<span class="red">HTML bytes</span>
+   │
+   ▼
+<span class="fn">parse_html</span>() ─────▶ tolerant arena DOM
+   │                  <span class="dim">drop scripts · nav · footer</span>
+   ▼
+<span class="fn">extract_metadata</span>() ─▶ title · authors · date · site
+   │                  <span class="dim">JSON-LD · OG · visible dateline</span>
+   ▼
+<span class="fn">choose_body</span>() ────▶ best container
+   │                  <span class="dim">prose density · link density · intent</span>
+   ▼
+<span class="fn">render</span>() ────────▶ <span class="red">text │ markdown │ html</span>
+   │
+   ▼
+<span class="fn">wx_extract</span>() ───▶ JSON → Node / Browser</pre>
+        <div class="arch-foot"><span>100% pure Blood</span><span>no unsafe</span><span>no C</span></div>
+      </div>
+    </section>
+
+    <section id="api" class="api section-pad" aria-labelledby="api-title">
+      <div class="section-head">
+        <div>
+          <p class="section-kicker">04 / Use it</p>
+          <h2 id="api-title">Two lines to a clean article.</h2>
+        </div>
+        <p class="section-note">Works on every modern runtime through one tiny entry point. Node and browser loads share the same API and result shape.</p>
+      </div>
+      <div class="code-grid">
+        <article class="code-card">
+          <header><span class="code-dot"></span> Node / browser ESM</header>
+          <pre class="code-block"><code><span class="kw">import</span> { extract } <span class="kw">from</span> <span class="str">"webxtract-blood"</span>;
+
+<span class="kw">const</span> page = <span class="kw">await</span> extract(html, {
+  url: <span class="str">"https://example.org/post/"</span>,
+  formats: [<span class="str">"text"</span>, <span class="str">"markdown"</span>],
+  frontmatter: <span class="bool">true</span>,
+});
+
+console.log(page.title, page.authors, page.publishedAt);</code></pre>
+        </article>
+        <article class="code-card blood">
+          <header><span class="code-dot red"></span> Inside the module · Blood</header>
+          <pre class="code-block blood-code"><code>pub fn parse_html(html: str) -&gt; Dom {
+    let d: Dom = Dom.new()
+    let stack: Vec&lt;u64&gt; = Vec.new&lt;u64&gt;()
+    stack.push(0u64)
+    let i: u64 = 0
+    while i &lt; html.len() {
+        // tokenize tags, attributes and text;
+        // prune boilerplate subtrees early.
+    }
+    d
+}</code></pre>
+        </article>
+      </div>
+      <div class="install-row">
+        <code>npm install webxtract-blood</code>
+        <span><code>import "webxtract-blood"</code> in Node, or let your bundler use the <code>browser</code> export.</span>
+      </div>
+    </section>
+
+    <section id="benchmarks" class="bench section-pad" aria-labelledby="bench-title">
+      <div class="section-head">
+        <div>
+          <p class="section-kicker">05 / Speed</p>
+          <h2 id="bench-title">Fast where it counts.</h2>
+        </div>
+        <p class="section-note">Warm process, 9-page / 35.6 KB corpus, Apple arm64. Same inputs, same warmup, same requested formats for both extractors.</p>
+      </div>
+      <div class="bench-grid">
+        <div class="bench-card">
+          <div class="bench-head"><span>format</span><span>Node webxtract</span><span>Blood wasm</span><span>speedup</span></div>
+          <div class="bench-row">
+            <span class="bench-label">text</span>
+            <div class="bench-bar"><i style="--w:100%"></i><b>248 µs/page</b></div>
+            <div class="bench-bar red"><i style="--w:16%"></i><b>39 µs/page</b></div>
+            <span class="bench-x">6.4×</span>
+          </div>
+          <div class="bench-row">
+            <span class="bench-label">markdown</span>
+            <div class="bench-bar"><i style="--w:100%"></i><b>472 µs/page</b></div>
+            <div class="bench-bar red"><i style="--w:12%"></i><b>57 µs/page</b></div>
+            <span class="bench-x">8.3×</span>
+          </div>
+          <div class="bench-row">
+            <span class="bench-label">text + md + html</span>
+            <div class="bench-bar"><i style="--w:100%"></i><b>525 µs/page</b></div>
+            <div class="bench-bar red"><i style="--w:11%"></i><b>57 µs/page</b></div>
+            <span class="bench-x">9.2×</span>
+          </div>
+        </div>
+        <aside class="bench-side">
+          <div><strong>39 µs</strong><span>per page, text-only fast path</span></div>
+          <div><strong>233 KB</strong><span>gzipped wasm module</span></div>
+          <div><strong>0</strong><span>wasm imports · npm dependencies</span></div>
+          <p class="bench-foot">Measured with <code>bench/bench.sh</code>. Timings include parsing, extraction and format rendering; file I/O is outside the timer for both sides.</p>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer wrap">
+    <div class="footer-brand">
+      <span class="brand-mark small"><svg aria-hidden="true"><use href="#i-drop" /></svg></span>
+      <span>webxtract<span class="blood-text">·</span>blood</span>
+    </div>
+    <p>
+      Built in <a href="https://github.com/anomalyco/blood" target="_blank" rel="noreferrer">Blood</a> · MIT License ·
+      API-compatible with <a href="https://webxtract.taekim.dev/" target="_blank" rel="noreferrer">webxtract</a> by Tae Kim
+    </p>
+    <p class="footer-meta">
+      Typeface <a href="https://robinbraemer.github.io/blood-mono/" target="_blank" rel="noreferrer">Blood Mono</a> by Robin Braemer, SIL Open Font License
+      · <a href="./assets/fonts/OFL.txt" target="_blank" rel="noreferrer">font license</a>
+    </p>
+    <nav class="footer-links" aria-label="Project links">
+      <a href="https://www.npmjs.com/package/webxtract-blood" target="_blank" rel="noreferrer"><svg aria-hidden="true"><use href="#i-npm" /></svg> npm</a>
+      <a href="https://github.com/sternelee/webxtract-blood" target="_blank" rel="noreferrer"><svg aria-hidden="true"><use href="#i-github" /></svg> github</a>
+      <a href="#top">back to top ↑</a>
+    </nav>
+  </footer>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -23,6 +23,7 @@ A pure-Blood reimplementation of [webxtract](../webxtract): extract article meta
 | `main.blood` | CLI, stdin/file input, batch JSON-lines, `bench` subcommand |
 | `wasm.blood` | WebAssembly ABI exports (`wx_extract`, `wx_abi_version`, `wx_root`) for the npm package |
 | `npm/` | Publishable npm package (`webxtract-blood`): Node/browser ESM entries, TypeScript declarations, build script, JS tests |
+| `site/` | Official landing page: live browser WASM demo, pipeline/API/benchmark sections, Blood Mono font (OFL) |
 | `tests.blood`, `html_tests.blood` | 31 Blood tests covering parsing, RCDATA/entities, metadata, dates, rich output, footnotes, base URLs, UTF-8 boundaries, frontmatter, batch, validation |
 | `bench/` | Node comparison harness (`orig.mjs`) and `bench.sh` |
 | `fixtures/` | benchmark fixture corpus and sample article |
@@ -35,6 +36,14 @@ Requires a Blood toolchain (`blood` on `PATH`; here `~/.blood/bin/blood`).
 blood check
 blood test
 blood build webxtract.main -o /tmp/webxtract
+```
+
+## Website
+
+The official landing page lives in [`site/`](site/README.md). It is a static, offline-capable page with a live browser-side WebAssembly demo using the same `webxtract.wasm` as the npm package, and bundles [Blood Mono](https://robinbraemer.github.io/blood-mono/) by Robin Braemer under the SIL Open Font License.
+
+```sh
+node site/serve.mjs          # http://127.0.0.1:4173
 ```
 
 ## npm package
