@@ -34,3 +34,21 @@ test "implicit closes li and table cells" {
     assert find_all(d, 0u64, "tr").len() == 2
     assert find_all(d, 0u64, "td").len() == 3
 }
+
+test "entity decoding handles semicolon-less names and uppercase accents" {
+    assert decode_entities("AT&ampT &copy 2026 &hellip") == "AT&T © 2026 …"
+    assert decode_entities("&Eacute;&Aacute;&Uuml;&Ouml;") == "ÉÁÜÖ"
+    assert decode_entities("x &unknown; y&#x1F600;&#128512;") == "x &unknown; y😀😀"
+    assert decode_entities("plain text without references") == "plain text without references"
+}
+
+test "RCDATA elements keep markup text and decode entities" {
+    let d = parse_html("<textarea>x <b>y</b> &amp; z</textarea><title>A &lt; B <b>bold</b></title>")
+    assert find_all(d, 0u64, "b").len() == 0u64
+    let ta = find_first(d, 0u64, "textarea")
+    assert ta > 0u64
+    let ta_child: u64 = d.nodes[ta].children[0]
+    assert d.nodes[ta_child].text == "x <b>y</b> & z"
+    let title = find_first(d, 0u64, "title")
+    assert title > 0u64 && text_content(d, title) == "A < B <b>bold</b>"
+}

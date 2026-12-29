@@ -22,37 +22,64 @@ pub struct Dom {
 }
 
 /// HTML character reference decoding (numeric + common named entities).
-pub fn decode_entities(s: str) -> str {
-    let out: str = ""
+/// Gives a no-allocation fast path for text segments without `&`.
+pub fn decode_entities(s: view str) -> str {
     let n: u64 = s.len()
-    let i: u64 = 0
+    let first: u64 = 0u64
+    while first < n && s.byte(first) != '&' { first += 1u64 }
+    if first >= n { return s.to_owned() }
+    let out: str = std.text.with_capacity(n)
+    if first > 0u64 {
+        let prefix: view str = s[0..first]
+        std.text.push(mut out, prefix)
+    }
+    let i: u64 = first
     while i < n {
         let b: u8 = s.byte(i)
         if b != '&' {
             let start: u64 = i
             i += 1
             while i < n && s.byte(i) != '&' { i += 1 }
-            std.text.push(mut out, s[start..i])
+            let run: view str = s[start..i]
+            std.text.push(mut out, run)
             continue
         }
         let semi: u64 = try_find_semi(s, i, n)
-        if semi <= i + 1 {
-            std.text.push(mut out, "&")
-            i += 1
+        if semi > i + 1u64 {
+            let body: view str = s[i + 1u64 .. semi]
+            match decode_ref(body) {
+                .Some(v) => {
+                    std.text.push(mut out, v)
+                    i = semi + 1u64
+                    continue
+                },
+                .None => {},
+            }
+        }
+        // Semicolon-less named references (legacy/common); match the longest prefix.
+        let maxlen: u64 = std.num.min(31u64, n - (i + 1u64))
+        let len: u64 = maxlen
+        let matched: u64 = 0u64
+        let value: str = ""
+        while len >= 2u64 {
+            let cand: view str = s[i + 1u64 .. i + 1u64 + len]
+            match decode_ref(cand) {
+                .Some(v) => {
+                    value = v
+                    matched = len
+                    break
+                },
+                .None => {},
+            }
+            len -= 1u64
+        }
+        if matched > 0u64 {
+            std.text.push(mut out, value)
+            i = i + 1u64 + matched
             continue
         }
-        let body: str = s[i + 1 .. semi]
-        let decoded: Option<str> = decode_ref(body)
-        match decoded {
-            .Some(v) => {
-                std.text.push(mut out, v)
-                i = semi + 1
-            },
-            .None => {
-                std.text.push(mut out, "&")
-                i += 1
-            },
-        }
+        std.text.push_byte(mut out, '&')
+        i += 1u64
     }
     out
 }
@@ -69,7 +96,7 @@ priv fn try_find_semi(s: str, from: u64, n: u64) -> u64 {
     0
 }
 
-priv fn decode_ref(body: str) -> Option<str> {
+priv fn decode_ref(body: view str) -> Option<str> {
     if body.len() == 0 { return .None }
     if body.byte(0) == '#' {
         let i: u64 = 1
@@ -98,7 +125,41 @@ priv fn decode_ref(body: str) -> Option<str> {
         let out: str = std.text.from_scalar(cp.to_u32())
         return .Some(out)
     }
-    let lo: str = std.text.ascii_lower_str(body)
+    // Exact-case uppercase Latin-1 references must keep their case.
+    match body {
+        "Agrave" => return .Some("À"),
+        "Aacute" => return .Some("Á"),
+        "Acirc" => return .Some("Â"),
+        "Atilde" => return .Some("Ã"),
+        "Auml" => return .Some("Ä"),
+        "Aring" => return .Some("Å"),
+        "AElig" => return .Some("Æ"),
+        "Ccedil" => return .Some("Ç"),
+        "Egrave" => return .Some("È"),
+        "Eacute" => return .Some("É"),
+        "Ecirc" => return .Some("Ê"),
+        "Euml" => return .Some("Ë"),
+        "Igrave" => return .Some("Ì"),
+        "Iacute" => return .Some("Í"),
+        "Icirc" => return .Some("Î"),
+        "Iuml" => return .Some("Ï"),
+        "Ntilde" => return .Some("Ñ"),
+        "Ograve" => return .Some("Ò"),
+        "Oacute" => return .Some("Ó"),
+        "Ocirc" => return .Some("Ô"),
+        "Otilde" => return .Some("Õ"),
+        "Ouml" => return .Some("Ö"),
+        "Oslash" => return .Some("Ø"),
+        "Ugrave" => return .Some("Ù"),
+        "Uacute" => return .Some("Ú"),
+        "Ucirc" => return .Some("Û"),
+        "Uuml" => return .Some("Ü"),
+        "Yacute" => return .Some("Ý"),
+        "THORN" => return .Some("Þ"),
+        _ => {},
+    }
+    // Common lowercase/symbol references (case-insensitive for the rest of the table).
+    let lo: str = lower_ascii(body)
     match lo {
         "amp" => .Some("&"),
         "lt" => .Some("<"),
@@ -130,6 +191,25 @@ priv fn decode_ref(body: str) -> Option<str> {
         "cent" => .Some("¢"),
         "sect" => .Some("§"),
         "para" => .Some("¶"),
+        "iexcl" => .Some("¡"),
+        "iquest" => .Some("¿"),
+        "curren" => .Some("¤"),
+        "brvbar" => .Some("¦"),
+        "uml" => .Some("¨"),
+        "ordf" => .Some("ª"),
+        "ordm" => .Some("º"),
+        "not" => .Some("¬"),
+        "shy" => .Some(""),
+        "macr" => .Some("¯"),
+        "acute" => .Some("´"),
+        "micro" => .Some("µ"),
+        "cedil" => .Some("¸"),
+        "sup1" => .Some("¹"),
+        "sup2" => .Some("²"),
+        "sup3" => .Some("³"),
+        "frac14" => .Some("¼"),
+        "frac12" => .Some("½"),
+        "frac34" => .Some("¾"),
         "eacute" => .Some("é"),
         "egrave" => .Some("è"),
         "agrave" => .Some("à"),
@@ -143,6 +223,15 @@ priv fn decode_ref(body: str) -> Option<str> {
         "iacute" => .Some("í"),
         "oacute" => .Some("ó"),
         "uacute" => .Some("ú"),
+        "igrave" => .Some("ì"),
+        "ograve" => .Some("ò"),
+        "ugrave" => .Some("ù"),
+        "yacute" => .Some("ý"),
+        "thorn" => .Some("þ"),
+        "eth" => .Some("ð"),
+        "oslash" => .Some("ø"),
+        "aring" => .Some("å"),
+        "aelig" => .Some("æ"),
         "pi" => .Some("π"),
         "alpha" => .Some("α"),
         "beta" => .Some("β"),
@@ -173,7 +262,26 @@ pub fn is_void(tag: str) -> bool {
 }
 
 pub fn is_raw_text(tag: str) -> bool {
-    tag == "script" || tag == "style"
+    match tag {
+        "script" | "style" | "title" | "textarea" | "xmp" | "iframe" | "noembed" | "noframes" => true,
+        _ => false,
+    }
+}
+
+pub fn is_rcdata(tag: str) -> bool {
+    tag == "title" || tag == "textarea"
+}
+
+pub fn close_tag_pattern(tag: str) -> str {
+    if tag == "script" { "</script" }
+    else if tag == "style" { "</style" }
+    else if tag == "title" { "</title" }
+    else if tag == "textarea" { "</textarea" }
+    else if tag == "xmp" { "</xmp" }
+    else if tag == "iframe" { "</iframe" }
+    else if tag == "noembed" { "</noembed" }
+    else if tag == "noframes" { "</noframes" }
+    else { "</style" }
 }
 
 pub fn is_block(tag: str) -> bool {
@@ -409,7 +517,7 @@ pub fn parse_html(html: str) -> Dom {
                 continue
             }
             if is_raw_text(tag) {
-                let close_pat: str = if tag == "script" { "</script" } else { "</style" }
+                let close_pat: str = close_tag_pattern(tag)
                 let pend: u64 = find_ci(html, j, n, close_pat)
                 if pend < n { i = skip_to_gt(html, pend + close_pat.len(), n) } else { i = n }
                 continue
@@ -423,7 +531,8 @@ pub fn parse_html(html: str) -> Dom {
         let parent: u64 = stack[stack.len() - 1]
         // Raw text elements: consume until matching close tag.
         if is_raw_text(tag) {
-            let close_pat: str = if tag == "script" { "</script" } else { "</style" }
+            let close_pat: str = close_tag_pattern(tag)
+            let decode_rc: bool = is_rcdata(tag)
             let id: u64 = Dom.add_node(mut d, move tag, parent)
             d.nodes[id].attrs = attrs
             let end: u64 = find_ci(html, i, n, close_pat)
@@ -431,12 +540,22 @@ pub fn parse_html(html: str) -> Dom {
                 let text_start: u64 = i
                 let text_end: u64 = end
                 if text_end > text_start {
-                    append_text(mut d, id, html[text_start..text_end])
+                    if decode_rc {
+                        let decoded: str = decode_entities(html[text_start..text_end])
+                        append_text_owned(mut d, id, move decoded)
+                    } else {
+                        append_text(mut d, id, html[text_start..text_end])
+                    }
                 }
                 let gt: u64 = skip_to_gt(html, end + close_pat.len(), n)
                 i = gt
             } else {
-                append_text(mut d, id, html[i..n])
+                if decode_rc {
+                    let decoded: str = decode_entities(html[i..n])
+                    append_text_owned(mut d, id, move decoded)
+                } else {
+                    append_text(mut d, id, html[i..n])
+                }
                 i = n
             }
             // Raw elements never remain on the stack.
@@ -497,7 +616,7 @@ priv fn skip_element(s: str, from: u64, n: u64, root_tag: str) -> u64 {
             if name == root_tag {
                 depth += 1u64
             } else if is_raw_text(name) {
-                let pat: str = if name == "script" { "</script" } else { "</style" }
+                let pat: str = close_tag_pattern(name)
                 let pend: u64 = find_ci(s, gt, n, pat)
                 if pend < n { i = skip_to_gt(s, pend + pat.len(), n) } else { return n }
                 continue

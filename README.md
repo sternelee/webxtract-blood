@@ -23,7 +23,7 @@ A pure-Blood reimplementation of [webxtract](../webxtract): extract article meta
 | `main.blood` | CLI, stdin/file input, batch JSON-lines, `bench` subcommand |
 | `wasm.blood` | WebAssembly ABI exports (`wx_extract`, `wx_abi_version`, `wx_root`) for the npm package |
 | `npm/` | Publishable npm package (`webxtract-blood`): Node/browser ESM entries, TypeScript declarations, build script, JS tests |
-| `tests.blood`, `html_tests.blood` | 28 Blood tests covering parsing, metadata, dates, rich output, footnotes, base URLs, UTF-8 boundaries, frontmatter, batch, validation |
+| `tests.blood`, `html_tests.blood` | 31 Blood tests covering parsing, RCDATA/entities, metadata, dates, rich output, footnotes, base URLs, UTF-8 boundaries, frontmatter, batch, validation |
 | `bench/` | Node comparison harness (`orig.mjs`) and `bench.sh` |
 | `fixtures/` | benchmark fixture corpus and sample article |
 

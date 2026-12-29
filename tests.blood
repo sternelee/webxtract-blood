@@ -369,3 +369,11 @@ test "JSON-LD review authors do not pollute article authors" {
     let r = extract_html(html, ExtractOptions.new())?
     assert r.authors.len() == 1u64 && r.authors[0] == "Real Writer"
 }
+
+test "RCDATA title metadata does not turn markup inside title into elements" {
+    let html = "<html><head><title>A &amp; <b>B</b></title></head><body><article><p>First paragraph that is long enough to score well here.</p><p>Second paragraph that is also long enough to score well.</p><p>Third paragraph that ensures this page is classified as an article.</p></article></body></html>"
+    let r = extract_html(html, ExtractOptions.new())?
+    assert r.title is .Some("A & <b>B</b>")
+    assert r.body_text is .Some(_)
+    assert !(r.body_text ?? "").contains("<b>B</b>")
+}
