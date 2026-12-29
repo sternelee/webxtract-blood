@@ -377,3 +377,23 @@ test "RCDATA title metadata does not turn markup inside title into elements" {
     assert r.body_text is .Some(_)
     assert !(r.body_text ?? "").contains("<b>B</b>")
 }
+
+test "JSON-LD surrogate pairs decode as one Unicode scalar" {
+    let ld = "{\"@type\":\"NewsArticle\",\"headline\":\"\\ud83d\\ude00 Launch\"}"
+    let html = "<script type=\"application/ld+json\">$ld</script><article><p>First paragraph that is long enough to score well here.</p><p>Second paragraph that is also long enough to score well.</p></article>"
+    let r = extract_html(html, ExtractOptions.new())?
+    assert r.title is .Some("😀 Launch")
+}
+
+test "site suffixes use the last strong title separator" {
+    assert strip_site_name("Deep dive | Notes | Example Engineering", "Example Engineering", "example.org") == "Deep dive | Notes"
+    assert strip_site_name("EE | Deep dive", "EE", "example.org") == "Deep dive"
+}
+
+test "JSON-LD direct author and publisher strings are retained" {
+    let ld = "{\"@type\":\"NewsArticle\",\"headline\":\"Direct\",\"author\":\"A Writer\",\"publisher\":\"Example Site\"}"
+    let html = "<script type=\"application/ld+json\">$ld</script><article><p>First paragraph that is long enough to score well here.</p><p>Second paragraph that is also long enough to score well.</p></article>"
+    let r = extract_html(html, ExtractOptions.new())?
+    assert r.authors.len() == 1u64 && r.authors[0] == "A Writer"
+    assert r.site == "Example Site"
+}

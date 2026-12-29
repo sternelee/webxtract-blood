@@ -21,6 +21,11 @@ pub struct Dom {
     pub nodes: Vec<Node>,
 }
 
+/// Maximum DOM depth accepted by the tolerant parser. Deep nesting beyond this
+/// point is flattened into the deepest retained parent. This bounds recursion in
+/// metadata, body selection and renderers (especially in WASM call stacks).
+pub const MAX_DOM_DEPTH: u64 = 64u64
+
 /// HTML character reference decoding (numeric + common named entities).
 /// Gives a no-allocation fast path for text segments without `&`.
 pub fn decode_entities(s: view str) -> str {
@@ -564,7 +569,7 @@ pub fn parse_html(html: str) -> Dom {
         let keep_open: bool = !self_close && !is_void(tag)
         let id: u64 = Dom.add_node(mut d, move tag, parent)
         d.nodes[id].attrs = attrs
-        if keep_open {
+        if keep_open && stack.len() < MAX_DOM_DEPTH {
             stack.push(id)
         }
     }

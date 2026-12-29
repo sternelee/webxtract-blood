@@ -173,3 +173,19 @@ test("browser entry loads wasm through fetch", async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+test("deeply nested HTML does not overflow the wasm call stack", async () => {
+  const html = "<div>".repeat(12000) + "<p>Deep content that is long enough for extraction.</p>" + "</div>".repeat(12000);
+  const r = await extract(html, { formats: ["text", "markdown", "html"] });
+  assert.equal(r.isArticle, false);
+  assert.equal(typeof r.markdown, "string");
+  assert.match(r.markdown, /Deep content/);
+});
+
+test("JSON-LD handles surrogate pairs and direct author/publisher strings", async () => {
+  const html = `<script type="application/ld+json">{"@type":"NewsArticle","headline":"\ud83d\ude00 Launch","author":"A Writer","publisher":"Example Site"}</script><article><p>First paragraph that is long enough to score well here.</p><p>Second paragraph that is also long enough to score well.</p></article>`;
+  const r = await extract(html, { formats: ["text", "markdown"] });
+  assert.equal(r.title, "😀 Launch");
+  assert.deepEqual(r.authors, ["A Writer"]);
+  assert.equal(r.site, "Example Site");
+});

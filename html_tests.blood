@@ -52,3 +52,10 @@ test "RCDATA elements keep markup text and decode entities" {
     let title = find_first(d, 0u64, "title")
     assert title > 0u64 && text_content(d, title) == "A < B <b>bold</b>"
 }
+
+test "deeply nested HTML is bounded without losing visible text" {
+    let depth = 12000u64
+    let html = "${std.text.repeat("<div>", depth)}Deep content${std.text.repeat("</div>", depth)}"
+    let d = parse_html(html)
+    assert text_content(d, 0u64).contains("Deep content")
+}

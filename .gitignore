@@ -3,3 +3,4 @@
 *.exe
 npm/node_modules/
 npm/*.tgz
+.rpi/

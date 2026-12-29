@@ -2,7 +2,7 @@
 
 Pure-Blood HTML article extraction compiled to a single zero-import WebAssembly module. The JavaScript API is compatible with [`webxtract`](https://www.npmjs.com/package/webxtract): article metadata, plain text, Markdown, cleaned HTML, YAML frontmatter and batch extraction.
 
-No native dependencies, no C/FFI glue, no runtime node modules. One `.wasm` artifact (≈605 KB raw / ≈231 KB gzip) runs in Node, Bun, Deno, Cloudflare Workers and browsers.
+No native dependencies, no C/FFI glue, no runtime node modules. One `.wasm` artifact (≈618 KB raw / ≈234 KB gzip) runs in Node, Bun, Deno, Cloudflare Workers and browsers.
 
 ## Install
 

@@ -1132,39 +1132,48 @@ pub fn strip_site_name(title: str, site: str, domain: str) -> str {
     let t: str = collapse_ws(title)
     if t.len() == 0 { return t }
     let seps: [str; 6] = [" | ", " - ", " — ", " – ", " :: ", " » "]
-    let best_left: str = ""
-    let best_right: str = ""
+    let best_at: u64 = 0u64
+    let best_len: u64 = 0u64
+    let have: bool = false
     for sep in seps {
-        let idx: Option<u64> = try_find(t, sep)
-        match idx {
+        match try_rfind_str(t, sep) {
             .Some(at) => {
-                let lv: view str = t[0..at]
-                let rv: view str = t[at + sep.len() .. t.len()]
-                let l: str = collapse_ws(lv.to_owned())
-                let r: str = collapse_ws(rv.to_owned())
-                if l.len() > 0 && r.len() > 0 {
-                    best_left = l
-                    best_right = r
+                if !have || at > best_at {
+                    best_at = at
+                    best_len = sep.len()
+                    have = true
                 }
             },
             .None => {},
         }
     }
-    if best_left.len() > 0 {
-        if site.len() > 0 && std.text.eq_ignore_ascii_case(best_right, site) {
-            return best_left
-        }
-        // Domain match or short site-like suffix.
-        let lo_right: str = std.text.ascii_lower_str(best_right)
-        let clean_dom: str = std.text.replace(domain, "www.", "")
-        if clean_dom.len() > 0 && (lo_right == clean_dom || lo_right.contains(clean_dom)) {
-            return best_left
-        }
-        if best_right.split(" ").len() <= 3 && best_left.split(" ").len() >= 2 && best_left.len() >= 8 {
-            return best_left
+    if have {
+        let lv: str = collapse_ws(t[0..best_at])
+        let rv: str = collapse_ws(t[best_at + best_len .. t.len()])
+        if lv.len() > 0u64 && rv.len() > 0u64 {
+            if site.len() > 0u64 {
+                if std.text.eq_ignore_ascii_case(rv, site) {
+                    return lv
+                }
+                if std.text.eq_ignore_ascii_case(lv, site) && rv.len() >= lv.len() && rv.split(" ").len() >= 2u64 {
+                    return rv
+                }
+            }
+            let lo_right: str = std.text.ascii_lower_str(rv)
+            let clean_dom: str = std.text.replace(domain, "www.", "")
+            if clean_dom.len() > 0u64 && (lo_right == clean_dom || lo_right.contains(clean_dom)) {
+                return lv
+            }
+            if rv.split(" ").len() <= 3u64 && lv.split(" ").len() >= 2u64 && lv.len() >= 8u64 {
+                return lv
+            }
         }
     }
     t
+}
+
+fn try_rfind_str(s: str, needle: str) -> Option<u64> {
+    try { .Some(s.rfind(needle)?) } catch { std.NotFound { .. } => .None }
 }
 
 pub fn language_primary(raw: str) -> str {
@@ -1324,7 +1333,11 @@ fn ingest_json_ld(mut info: MetaInfo, raw: str) {
                 let obj: str = surrounding_object(raw, pos)
                 let lo_obj: str = std.text.ascii_lower_str(obj)
                 if !lo_obj.contains("review") && !lo_obj.contains("comment") && !lo_obj.contains("\"@type\":\"reply\"") {
-                    match json_name_near(raw, after) {
+                    let author: Option<str> = match json_string_after(raw, after) {
+                        .Some(v) => .Some(v),
+                        .None => json_name_near(raw, after),
+                    }
+                    match author {
                         .Some(name) => {
                             if !json_vec_has(info.json_ld_authors, name) { info.json_ld_authors.push(name) }
                         },
@@ -1340,7 +1353,12 @@ fn ingest_json_ld(mut info: MetaInfo, raw: str) {
     if info.json_ld_site is .None {
         match find_key_from(raw, "publisher", 0u64) {
             .Some(pos) => {
-                match json_name_near(raw, pos + 11u64) {
+                let after: u64 = pos + 11u64
+                let publisher: Option<str> = match json_string_after(raw, after) {
+                    .Some(v) => .Some(v),
+                    .None => json_name_near(raw, after),
+                }
+                match publisher {
                     .Some(p) => info.json_ld_site = .Some(p),
                     .None => {},
                 }
@@ -1372,6 +1390,16 @@ fn json_field_string(raw: str, key: str) -> Option<str> {
         },
         .None => .None,
     }
+}
+
+fn json_string_after(raw: str, from: u64) -> Option<str> {
+    let n: u64 = raw.len()
+    let j: u64 = from
+    while j < n && (is_ws(raw.byte(j)) || raw.byte(j) == ':') { j += 1u64 }
+    if j < n && raw.byte(j) == '"' {
+        return read_json_string(raw, j)
+    }
+    .None
 }
 
 fn json_name_near(raw: str, from: u64) -> Option<str> {
@@ -1435,6 +1463,16 @@ fn read_json_string(raw: str, quote_at: u64) -> Option<str> {
             else if e == '/' { std.text.push_byte(mut out, '/') }
             else if e == 'u' && i + 4u64 < n {
                 let cp: u32 = parse_hex4_at(raw, i + 1u64) ?? 0u32
+                if cp >= 0xD800u32 && cp <= 0xDBFFu32 && i + 10u64 < n && raw.byte(i + 5u64) == '\\' && raw.byte(i + 6u64) == 'u' {
+                    let lo: u32 = parse_hex4_at(raw, i + 7u64) ?? 0u32
+                    if lo >= 0xDC00u32 && lo <= 0xDFFFu32 {
+                        let combined: u32 = 0x10000u32 + ((cp - 0xD800u32) << 10u32) + (lo - 0xDC00u32)
+                        std.text.push_scalar(mut out, combined)
+                        i += 10u64
+                        i += 1u64
+                        continue
+                    }
+                }
                 if cp > 0u32 {
                     std.text.push_scalar(mut out, cp)
                 }

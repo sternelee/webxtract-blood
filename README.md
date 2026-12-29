@@ -24,7 +24,7 @@ A pure-Blood reimplementation of [webxtract](../webxtract): extract article meta
 | `wasm.blood` | WebAssembly ABI exports (`wx_extract`, `wx_abi_version`, `wx_root`) for the npm package |
 | `npm/` | Publishable npm package (`webxtract-blood`): Node/browser ESM entries, TypeScript declarations, build script, JS tests |
 | `site/` | Official landing page: live browser WASM demo, pipeline/API/benchmark sections, Blood Mono font (OFL) |
-| `tests.blood`, `html_tests.blood` | 31 Blood tests covering parsing, RCDATA/entities, metadata, dates, rich output, footnotes, base URLs, UTF-8 boundaries, frontmatter, batch, validation |
+| `tests.blood`, `html_tests.blood` | 35 Blood tests covering parsing, RCDATA/entities, metadata, dates, rich output, footnotes, base URLs, UTF-8 boundaries, frontmatter, batch, validation |
 | `bench/` | Node comparison harness (`orig.mjs`) and `bench.sh` |
 | `fixtures/` | benchmark fixture corpus and sample article |
 
@@ -52,14 +52,14 @@ The publishable npm package lives in [`npm/`](npm/README.md) as `webxtract-blood
 
 - `extract` / `extractMany` API compatible with webxtract (format-aware fields, `ExtractError` codes, option validation)
 - `webxtract-blood/batch` ETL adapter (`[{ html, url? }]` → `[{ result } | { error }]`, Node worker threads; sequential browser shim)
-- Node and browser entries sharing one zero-import `webxtract.wasm` (606 KB raw / 231 KB gzip)
+- Node and browser entries sharing one zero-import `webxtract.wasm` (618 KB raw / 234 KB gzip)
 - TypeScript declarations (`dist/index.d.ts`, `dist/batch.d.ts`) and `schema.json`
 
 ```sh
 cd npm
 npm run build     # requires blood (or BLOOD=/path) and wasm-ld (or BLOOD_WASM_LD=/path)
 npm test
-npm pack          # webxtract-blood-0.1.0.tgz (~235 KB)
+npm pack          # webxtract-blood-0.1.0.tgz (~243 KB)
 ```
 
 The build compiles `webxtract.wasm_root` for `wasm32-unknown-unknown` with `--emit cdylib --opt z`, refreshes `schema.json`/`LICENSE`, and verifies `modelVersion` matches package name + version (`webxtract-blood-0.1.0`).
